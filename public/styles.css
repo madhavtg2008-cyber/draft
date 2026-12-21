@@ -1540,3 +1540,19 @@ body.home-on #workspace, body.home-on #emptyState { visibility: hidden; }
 :root[data-theme="white"] .team-panel input, :root[data-theme="white"] .edit-panel input, :root[data-theme="white"] .edit-panel select { color-scheme: light; }
 .team-panel:not(.gate) .btn-primary, .share-panel .btn-primary, .edit-panel .btn-primary, .profile-menu .btn-primary { background: var(--chalk); color: var(--night); }
 .sp-result button:hover, .sp-copy:hover { color: var(--night); }
+
+/* your profile: a round icon always at the top right (computers); on phones it's the Account tab */
+.top-profile { position: absolute; top: 18px; right: 22px; z-index: 46; width: 38px; height: 38px; border-radius: 50%; background: var(--c, #3b4fd8); color: #fff;
+  font: 600 13px var(--sans); box-shadow: 0 0 0 2px var(--night-2), 0 4px 14px -4px rgba(0,0,0,.5); transition: transform .15s; }
+.top-profile:hover { transform: scale(1.06); }
+#profileBtn { display: none; }
+.caption-right { padding-right: 52px; }
+.ex-top { padding-right: 76px; }
+.profile-menu.pm-float { position: fixed; top: 64px; right: 22px; z-index: 60; }
+/* the name card at the bottom left opens your subscription */
+.me { border: 0; background: none; padding: 4px; margin: -4px; border-radius: 8px; text-align: left; color: inherit; cursor: pointer; }
+.me:hover { background: var(--night-3); }
+.me.static { cursor: default; } .me.static:hover { background: none; }
+.me-plan { display: block; margin-top: 2px; letter-spacing: .04em !important; text-transform: none !important; color: var(--chalk) !important; opacity: .75; }
+body.role-client .me-plan { display: none; }
+@media (max-width: 760px) { .top-profile { display: none; } .caption-right { padding-right: 0; } .ex-top { padding-right: 14px; } }

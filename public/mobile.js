@@ -11,9 +11,27 @@ const tabBar = $('#tabBar');
 const pmHome = $('#profileMenu').parentElement;
 function placeProfileMenu() {
   const menu = $('#profileMenu');
-  if (isPhoneUI() && menu.parentElement !== document.body) { document.body.appendChild(menu); menu.classList.add('pm-sheet'); }
-  if (!isPhoneUI() && menu.parentElement !== pmHome) { pmHome.appendChild(menu); menu.classList.remove('pm-sheet'); }
+  if (menu.parentElement !== document.body) document.body.appendChild(menu);
+  menu.classList.toggle('pm-sheet', isPhoneUI());
+  menu.classList.toggle('pm-float', !isPhoneUI());
 }
+$('#topProfile').addEventListener('click', (e) => {
+  e.stopPropagation();
+  if ($('#profileMenu').classList.contains('hidden')) { fillProfile(); $('#profileMenu').classList.remove('hidden'); setTimeout(renderMyColours, 0); }
+  else closeProfile();
+});
+// the name card at the bottom left: your subscription (Billing); clients have none
+$('#meCard').addEventListener('click', () => { if (state.me?.role === 'team' && state.me.firm) openPlans(); });
+function fillMe() {
+  const me = state.me;
+  if (!me) return;
+  $('#topProfile').textContent = initials(me.name);
+  $('#topProfile').style.setProperty('--c', me.color);
+  const f = me.firm;
+  $('#mePlan').textContent = f ? `${f.planName} · ₹${f.total.toLocaleString('en-IN')}/${f.cycle} ›` : '';
+  $('#meCard').classList.toggle('static', me.role !== 'team' || !f);
+}
+setInterval(fillMe, 1000);
 placeProfileMenu();
 phoneMQ.addEventListener('change', () => { placeProfileMenu(); markTab(); });
 

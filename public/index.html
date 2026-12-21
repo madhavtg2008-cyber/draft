@@ -173,7 +173,7 @@
         Team <em id="teamCount"></em>
       </button>
       <div class="rail-foot">
-        <div class="me"><div id="meAvatar" class="avatar"></div><div><b id="meName"></b><small id="meRole"></small></div></div>
+        <button type="button" id="meCard" class="me" title="Your subscription"><div id="meAvatar" class="avatar"></div><div><b id="meName"></b><small id="meRole"></small><small id="mePlan" class="me-plan team-only"></small></div></button>
         <button id="logoutBtn" class="link">Sign out</button>
       </div>
     </aside>
@@ -186,6 +186,7 @@
       <button type="button" data-tab="account"><svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.6"/><path d="M4.5 20c1-4 4-6 7.5-6s6.5 2 7.5 6"/></svg>Account</button>
     </nav>
     <main class="main">
+      <button type="button" id="topProfile" class="top-profile" title="Your profile, colour and theme"></button>
       <section id="explorer" class="explorer hidden" aria-label="Clients">
         <header class="ex-top">
           <button type="button" id="exBack" class="ex-back-case hidden" title="Back to the case you were in"></button>
