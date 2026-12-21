@@ -20,6 +20,7 @@ const { OAuth2Client } = require('google-auth-library');
 const jose = require('jose');
 const pdfParse = require('pdf-parse/lib/pdf-parse.js'); // PDF → text
 
+try { process.loadEnvFile(path.join(__dirname, '.env')); } catch { /* no .env: settings come from the environment */ }
 const PORT = process.env.PORT || 3000;
 // Serverless hosts (Vercel) only allow writing to /tmp — which is temporary there.
 const DB_PATH = process.env.DB_PATH || (process.env.VERCEL ? '/tmp/lexdraft.db' : path.join(__dirname, 'lexdraft.db'));
@@ -1898,13 +1899,31 @@ app.post('/api/auth/social-finish', (req, res) => {
 });
 
 // ---------- billing: the firm's plan and its lawyers' seats ----------
-// Online payment (Razorpay) isn't connected yet: until it is, the site owner activates paid seats from
-// /admin (e.g. after a UPI transfer). When running locally for testing, Pay activates straight away.
-const PAYMENTS_READY = false;
+// Paid online with Razorpay Standard Checkout once RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET are set:
+//   1. POST /api/billing/order   — the server works out the price and creates a Razorpay order
+//   2. the page opens Razorpay's checkout for that order
+//   3. POST /api/billing/verify  — the server checks Razorpay's signature; only then is the seat paid
+// The key secret stays on the server. Without the keys, the site owner activates seats from /admin
+// (e.g. after a UPI transfer), and a local test copy activates straight away.
+const RZP_ID = process.env.RAZORPAY_KEY_ID || '', RZP_SECRET = process.env.RAZORPAY_KEY_SECRET || '';
+const PAYMENTS_READY = !!(RZP_ID && RZP_SECRET);
+db.exec(`CREATE TABLE IF NOT EXISTS payments (id INTEGER PRIMARY KEY AUTOINCREMENT, firm_id INTEGER NOT NULL, user_id INTEGER NOT NULL,
+  order_id TEXT NOT NULL UNIQUE, payment_id TEXT, amount INTEGER NOT NULL, currency TEXT NOT NULL, plan TEXT NOT NULL, seats TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'created', created_at INTEGER NOT NULL, paid_at INTEGER)`);
+async function razorpay(method, apiPath, body) {
+  const r = await fetch(`https://api.razorpay.com/v1${apiPath}`, {
+    method, headers: { Authorization: `Basic ${Buffer.from(`${RZP_ID}:${RZP_SECRET}`).toString('base64')}`, 'Content-Type': 'application/json' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(data.error?.description || 'Razorpay could not be reached'), { status: r.status });
+  return data;
+}
 app.get('/api/plans', (req, res) => res.json({ plans: Object.values(PLANS), currency: CURRENCY }));
 app.get('/api/billing', auth, teamOnly, (req, res) => {
   if (!req.user.firm_id) return res.status(404).json({ error: NO_FIRM });
-  res.json({ plans: Object.values(PLANS), currency: CURRENCY, firm: firmInfo(req.user), seats: firmSeats(req.user.firm_id), payments: PAYMENTS_READY || DEMO });
+  res.json({ plans: Object.values(PLANS), currency: CURRENCY, firm: firmInfo(req.user), seats: firmSeats(req.user.firm_id), payments: PAYMENTS_READY || DEMO,
+    razorpayKey: PAYMENTS_READY ? RZP_ID : null }); // the key id is public; the secret never leaves the server
 });
 app.post('/api/billing/plan', auth, headOnly, (req, res) => {
   if (!PLANS[req.body?.plan]) return res.status(400).json({ error: 'Unknown plan' });
@@ -1916,11 +1935,56 @@ app.post('/api/billing/pay', auth, headOnly, (req, res) => {
   const ids = (Array.isArray(req.body?.ids) ? req.body.ids : []).map(Number);
   const mine = firmSeats(req.user.firm_id).filter((x) => ids.includes(x.id));
   if (!mine.length) return res.status(400).json({ error: 'Choose whose seat to pay for' });
-  if (!PAYMENTS_READY && !DEMO) {
+  if (PAYMENTS_READY) return res.status(400).json({ error: 'Pay with the checkout — refresh the page and try again.' });
+  if (!DEMO) {
     return res.status(501).json({ error: 'Online payment is being set up. To activate now, pay Zoit directly and your seat will be switched on.', manual: true });
   }
   for (const x of mine) activateSeat(x.id, originOf(req));
   res.json({ user: meUser(getUser(req.user.id)), seats: firmSeats(req.user.firm_id) });
+});
+// 1. create a Razorpay order for these seats, at the firm's plan price (worked out here, never taken from the page)
+app.post('/api/billing/order', auth, headOnly, async (req, res) => {
+  if (!PAYMENTS_READY) return res.status(501).json({ error: 'Online payment is not set up yet', manual: true });
+  const ids = (Array.isArray(req.body?.ids) ? req.body.ids : []).map(Number);
+  const seats = firmSeats(req.user.firm_id).filter((x) => ids.includes(x.id));
+  if (!seats.length) return res.status(400).json({ error: 'Choose whose seat to pay for' });
+  const plan = planOf(getFirm(req.user.firm_id));
+  const amount = plan.price * seats.length * 100; // paise
+  if (amount < 100) return res.status(400).json({ error: 'The amount is too small to charge' });
+  try {
+    const order = await razorpay('POST', '/orders', {
+      amount, currency: 'INR', receipt: `zoit-${req.user.firm_id}-${now()}`.slice(0, 40),
+      notes: { firm: String(req.user.firm_id), plan: plan.id, seats: seats.map((x) => x.id).join(',') },
+    });
+    db.prepare('INSERT INTO payments (firm_id, user_id, order_id, amount, currency, plan, seats, created_at) VALUES (?,?,?,?,?,?,?,?)')
+      .run(req.user.firm_id, req.user.id, order.id, order.amount, order.currency, plan.id, JSON.stringify(seats.map((x) => x.id)), now());
+    res.json({ order_id: order.id, amount: order.amount, currency: order.currency, key: RZP_ID,
+      description: `Zoit ${plan.name} · ${plan.cycle === 'year' ? 'yearly' : 'monthly'} · ${seats.length} seat${seats.length > 1 ? 's' : ''}`,
+      prefill: { name: req.user.name, email: req.user.email } });
+  } catch (err) {
+    console.warn('razorpay order:', err.message);
+    if (err.status === 401) return res.status(401).json({ error: 'Payments are misconfigured (Razorpay rejected the keys) — please tell Zoit' });
+    res.status(500).json({ error: `Couldn’t start the payment: ${err.message}` });
+  }
+});
+// 3. Razorpay says it's paid: check its signature (HMAC-SHA256 of "order_id|payment_id" with the key secret)
+app.post('/api/billing/verify', auth, headOnly, (req, res) => {
+  const { razorpay_order_id: orderId, razorpay_payment_id: paymentId, razorpay_signature: signature } = req.body || {};
+  if (!orderId || !paymentId || !signature) return res.status(400).json({ error: 'The payment details are incomplete' });
+  if (!PAYMENTS_READY) return res.status(501).json({ error: 'Online payment is not set up yet' });
+  const pay = db.prepare('SELECT * FROM payments WHERE order_id = ?').get(String(orderId));
+  if (!pay || pay.firm_id !== req.user.firm_id) return res.status(400).json({ error: 'Unknown payment' });
+  const expected = crypto.createHmac('sha256', RZP_SECRET).update(`${orderId}|${paymentId}`).digest('hex');
+  const given = String(signature);
+  if (given.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(given), Buffer.from(expected))) {
+    return res.status(400).json({ error: 'The payment could not be verified — no money has been applied. If you were charged, contact Zoit.' });
+  }
+  if (pay.status !== 'paid') { // each payment counts once
+    db.prepare("UPDATE payments SET status = 'paid', payment_id = ?, paid_at = ? WHERE id = ?").run(String(paymentId), now(), pay.id);
+    const days = (PLANS[pay.plan] || planOf(getFirm(pay.firm_id))).days;
+    for (const uid of JSON.parse(pay.seats)) activateSeat(uid, originOf(req), days);
+  }
+  res.json({ ok: true, user: meUser(getUser(req.user.id)), seats: firmSeats(req.user.firm_id) });
 });
 app.patch('/api/firm', auth, headOnly, (req, res) => {
   const name = String(req.body?.name || '').trim().slice(0, 80);

@@ -69,6 +69,7 @@ function pathOf(loc) {
   return out;
 }
 const itemKey = (it) => `${it.kind}:${it.id}`;
+const exView = () => (matchMedia('(max-width: 760px)').matches ? 'list' : ex.view); // phones: always the list
 const findItem = (key) => {
   if (!key) return null;
   const [kind, raw] = key.split(':'), id = Number(raw);
@@ -166,8 +167,8 @@ function renderExplorer() {
   const newRow = ex.editing === 'new-folder' ? { kind: 'f', id: 'new', name: '', sub: 'New folder', ref: {} } : null;
   const list = newRow ? [newRow, ...items] : items;
   const body = $('#exItems');
-  body.className = `ex-items ${ex.view}`;
-  body.innerHTML = (ex.editing === 'new-client' ? newClientForm() : '') + (list.length ? (ex.view === 'list' ? listHead() : '') + list.map((it) => itemHtml(it, searching)).join('')
+  body.className = `ex-items ${exView()}`;
+  body.innerHTML = (ex.editing === 'new-client' ? newClientForm() : '') + (list.length ? (exView() === 'list' ? listHead() : '') + list.map((it) => itemHtml(it, searching)).join('')
     : `<div class="ex-empty-page">${loc.root ? '<b>No clients yet</b><span>Add your first client with “New client”.</span>' : '<b>This folder is empty</b><span>Make a folder or a draft here, or drop a Word or PDF file in.</span>'}</div>`);
   const input = $('.ex-rename', body);
   if (input) { input.focus(); input.select(); }
@@ -183,9 +184,10 @@ function itemHtml(it, searching) {
   const drop = it.kind !== 'd' ? ` data-drop-loc='${JSON.stringify(it.kind === 'c' ? { clientId: it.id } : { clientId: cidOf(it.ref), folderId: it.id })}'` : '';
   const drag = canChange(it) && !renaming ? ' draggable="true"' : '';
   const when = it.updatedAt ? ago(it.updatedAt) : '';
-  if (ex.view === 'list') {
+  if (exView() === 'list') {
     return `<div class="ex-row${on ? ' sel' : ''}" data-key="${key}"${drop}${drag} tabindex="-1">
-      <span class="ex-cell-name">${icon}${name}</span><span class="ex-cell-sub">${esc(it.sub || '')}</span><span class="ex-cell-when">${when}</span></div>`;
+      <span class="ex-cell-name">${icon}${name}</span><span class="ex-cell-sub">${esc(it.sub || '')}</span><span class="ex-cell-when">${when}</span>
+      ${it.id !== 'new' ? `<button type="button" class="ex-more-btn" data-more="${key}" aria-label="More">⋯</button>` : ''}</div>`;
   }
   return `<div class="ex-card${on ? ' sel' : ''} k-${it.kind}" data-key="${key}"${drop}${drag} tabindex="-1">
     <div class="ex-card-ico">${icon}</div>${name}<small>${esc(searching ? it.sub || '' : it.sub || '')}</small></div>`;
@@ -243,8 +245,16 @@ $('#exItems').addEventListener('dblclick', (e) => {
   if (el && !e.target.closest('.ex-rename')) openItem(findItem(el.dataset.key));
 });
 // phones and tablets: one tap opens
+$('#exItems').addEventListener('click', (e) => {
+  const more = e.target.closest('[data-more]');
+  if (!more) return;
+  e.stopPropagation();
+  ex.sel = ex.sel === more.dataset.more ? null : more.dataset.more;
+  ex.confirm = null;
+  renderExplorer();
+}, true);
 $('#exItems').addEventListener('pointerup', (e) => {
-  if (e.pointerType !== 'touch') return;
+  if (e.pointerType !== 'touch' || e.target.closest('[data-more]')) return;
   const el = e.target.closest('[data-key]');
   if (el && !e.target.closest('.ex-rename, form')) openItem(findItem(el.dataset.key));
 });

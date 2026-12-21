@@ -103,7 +103,7 @@
         <button type="button" data-email="associate@lexdraft.test" data-pw="associate123">Associate</button>
         <button type="button" data-email="client@lexdraft.test" data-pw="client123">Client</button>
       </div>
-      <a class="auth-pricing" href="/pricing">Plans &amp; pricing</a>
+      <a class="auth-pricing hidden" href="/pricing">Plans &amp; pricing</a>
     </div>
   </section>
 
@@ -176,6 +176,12 @@
       </div>
     </aside>
 
+    <nav id="tabBar" class="tab-bar" aria-label="Sections">
+      <button type="button" data-tab="clients" class="team-only"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4.5l2 2.2H19a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Clients</button>
+      <button type="button" data-tab="matters" class="client-only"><svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg>Matters</button>
+      <button type="button" data-tab="team" class="team-only"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.8-3.4 3-5 5.5-5s4.7 1.6 5.5 5"/><circle cx="17" cy="9" r="2.4"/><path d="M15.5 14.2c2.2.2 3.9 1.7 4.5 4.8"/></svg>Team</button>
+      <button type="button" data-tab="account"><svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.6"/><path d="M4.5 20c1-4 4-6 7.5-6s6.5 2 7.5 6"/></svg>Account</button>
+    </nav>
     <main class="main">
       <section id="explorer" class="explorer hidden" aria-label="Clients">
         <header class="ex-top">
@@ -202,6 +208,8 @@
         <div class="ex-body">
           <nav id="exTree" class="ex-tree" aria-label="Folders"></nav>
           <div id="exItems" class="ex-items grid"></div>
+          <button type="button" id="exFab" class="ex-fab" aria-label="New">＋</button>
+          <div id="exNewSheet" class="ex-sheet hidden"></div>
           <aside id="exMovePanel" class="ex-move hidden">
             <header><div><small>Move</small><b id="exMoveName"></b></div><button type="button" id="exMoveClose" class="tp-close">✕</button></header>
             <p>Choose where it goes:</p>
@@ -579,5 +587,6 @@
   <script src="/changes.js"></script>
   <script src="/docui.js"></script>
   <script src="/explorer.js"></script>
+  <script src="/mobile.js"></script>
 </body>
 </html>

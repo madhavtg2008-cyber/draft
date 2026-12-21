@@ -4,6 +4,8 @@
 function syncKind(form) {
   const kind = form.elements.kind.value; // client · firm (a new firm, or joining the firm that added this email) · associate (own account, no firm yet)
   for (const k of ['client', 'firm', 'associate']) form.querySelectorAll(`.for-${k}`).forEach((el) => el.classList.toggle('hidden', kind !== k));
+  // clients use Zoit free: the pricing link is only for lawyers
+  if (!form.classList.contains('hidden')) $('.auth-pricing')?.classList.toggle('hidden', kind === 'client');
   if (form.elements.firmName) form.elements.firmName.required = kind === 'firm';
 }
 ['#registerForm', '#chooseForm'].forEach((sel) => {
@@ -115,18 +117,52 @@ $('#plList').addEventListener('click', async (e) => {
 // pay for one or more seats (also used from the Team panel)
 async function payForSeats(ids, btn) {
   const wasGate = planPanel.classList.contains('gate');
-  if (btn) { btn.disabled = true; btn.dataset.label = btn.textContent; btn.textContent = 'Paying…'; }
-  try {
-    const r = await api('POST', '/api/billing/pay', { ids });
+  const label = btn?.textContent;
+  const busy = (on, text) => { if (btn) { btn.disabled = on; btn.textContent = on ? text : label; } };
+  const done = async (r) => {
     state.me = r.user;
     await loadBilling();
     renderPlans();
     fillProfile();
     if (typeof loadTeam === 'function') loadTeam();
-    confirmDone('Seat activated');
+    confirmDone('Payment received — seat activated');
     if (wasGate && state.me.seat === 'active') location.reload(); // seat paid: into the app
+  };
+  $('#plMsg').textContent = '';
+  try {
+    // no online payment (a local test copy): the seat switches on straight away
+    if (!billing?.razorpayKey) { busy(true, 'Paying…'); return await done(await api('POST', '/api/billing/pay', { ids })); }
+    busy(true, 'Opening checkout…');
+    await loadCheckout();
+    const order = await api('POST', '/api/billing/order', { ids }); // the price is worked out on the server
+    const rzp = new window.Razorpay({
+      key: order.key, order_id: order.order_id, amount: order.amount, currency: order.currency,
+      name: 'Zoit', description: order.description, prefill: order.prefill, theme: { color: '#121212' },
+      handler: async (resp) => { // Razorpay says it's paid: the server checks its signature before anything changes
+        busy(true, 'Confirming…');
+        try { await done(await api('POST', '/api/billing/verify', resp)); }
+        catch (err) { $('#plMsg').textContent = err.message; busy(false); }
+      },
+      modal: { ondismiss: () => { busy(false); if (!$('#plMsg').textContent) $('#plMsg').textContent = 'Payment cancelled — nothing was charged.'; } },
+    });
+    rzp.on('payment.failed', (resp) => { $('#plMsg').textContent = `Payment failed: ${resp.error?.description || 'please try again'}`; });
+    rzp.open();
+    busy(true, 'Waiting for payment…');
   } catch (err) {
     $('#plMsg').textContent = err.message;
-    if (btn) { btn.disabled = false; btn.textContent = btn.dataset.label; }
+    busy(false);
   }
+}
+// Razorpay's checkout script, loaded the first time someone pays
+let checkoutLoading;
+function loadCheckout() {
+  if (window.Razorpay) return Promise.resolve();
+  checkoutLoading = checkoutLoading || new Promise((resolve, reject) => {
+    const sc = document.createElement('script');
+    sc.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    sc.onload = resolve;
+    sc.onerror = () => { checkoutLoading = null; reject(new Error('Couldn’t load the payment window — check your connection and try again.')); };
+    document.head.appendChild(sc);
+  });
+  return checkoutLoading;
 }
