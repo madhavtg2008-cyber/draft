@@ -226,6 +226,7 @@ const publicUser = (u) => u && ({ id: u.id, name: u.name, email: u.email, role: 
 const TRIAL_DAYS = 14;
 function seatState(u) {
   if (!u || u.role !== 'team') return null;
+  if (isOwner(u)) return 'active'; // the site owner always has Zoit
   if (u.seat_status === 'active' && (!u.seat_until || u.seat_until > now())) return 'active';
   if (u.trial_until && u.trial_until > now()) return 'trial';
   return 'expired';
@@ -383,8 +384,10 @@ function cleanPage(p) {
   if (!p || typeof p !== 'object') return null;
   const out = {};
   for (const k of Object.keys(DEFAULT_PAGE)) {
+    if (p[k] === undefined || p[k] === null) { out[k] = DEFAULT_PAGE[k]; continue; } // not given: the usual
     const v = Number(p[k]);
-    out[k] = Number.isFinite(v) && v >= 0 && v <= 40000 ? Math.round(v) : DEFAULT_PAGE[k];
+    if (!Number.isFinite(v) || v < 0 || v > 40000) return null; // given but impossible: refuse
+    out[k] = Math.round(v);
   }
   if (out.w < 2880 || out.h < 2880 || out.left + out.right >= out.w - 1440 || out.top + out.bottom >= out.h - 1440) return null;
   return out;
@@ -479,6 +482,9 @@ function merge3(base, mine, theirs) {
   const O = tokenize(base), M = tokenize(mine), T = tokenize(theirs);
   const all = [...changeRuns(diffOps(O, T), T).map((x) => ({ ...x, me: false })), ...changeRuns(diffOps(O, M), M).map((x) => ({ ...x, me: true }))]
     .sort((x, y) => x.s - y.s || (x.me ? 1 : -1)); // at the same spot: their insertion first, then mine
+  // their insertion that my insertion at the same spot already contains (I saved from a copy that had
+  // their words): add it only once
+  for (const t of all) if (!t.me && t.s === t.e && all.some((m) => m.me && m.s === t.s && m.e === t.s && m.ins.join('').includes(t.ins.join('')))) t.seen = true;
   const out = [];
   let pos = 0;
   for (let i = 0; i < all.length;) {
@@ -487,7 +493,7 @@ function merge3(base, mine, theirs) {
     while (i + group.length < all.length && all[i + group.length].s < end) { end = Math.max(end, all[i + group.length].e); group.push(all[i + group.length]); }
     i += group.length;
     const clash = group.some((x) => x.me) && group.some((x) => !x.me);
-    for (const x of clash ? group.filter((y) => y.me) : group) {
+    for (const x of clash ? group.filter((y) => y.me) : group.filter((y) => !y.seen)) {
       if (x.s < pos) continue; // overlaps a change already applied
       out.push(...O.slice(pos, x.s), ...x.ins);
       pos = x.e;
@@ -1011,6 +1017,18 @@ db.exec(`CREATE TABLE IF NOT EXISTS folders (id INTEGER PRIMARY KEY AUTOINCREMEN
 try { db.exec('ALTER TABLE drafts ADD COLUMN folder_id INTEGER'); } catch { /* already there */ }
 
 const getFolder = (id) => db.prepare('SELECT * FROM folders WHERE id = ?').get(Number(id));
+// a client this firm actually works with (added in Clients, on one of its cases, or shared into one)
+const firmClient = (firmId, cid) => (cid ? db.prepare(`SELECT * FROM users WHERE id = ? AND role = 'client' AND (
+    id IN (SELECT client_id FROM firm_clients WHERE firm_id = ?) OR id IN (SELECT client_id FROM drafts WHERE firm_id = ?)
+    OR email IN (SELECT a.email FROM matter_access a JOIN drafts d ON d.id = a.draft_id WHERE d.firm_id = ?))`).get(Number(cid), firmId, firmId, firmId) : null);
+// another folder already called this, in the same place?
+const folderNameTaken = (firmId, clientId, parentId, name, exceptId = 0) => db.prepare('SELECT name FROM folders WHERE firm_id = ? AND client_id IS ? AND parent_id IS ? AND id != ?')
+  .all(firmId, clientId, parentId, exceptId).some((x) => x.name.toLowerCase() === String(name).toLowerCase());
+// a case moving away from a client: that client no longer sees it (unless they're the new client)
+function changeClient(draftId, oldCid, newCid, byId) {
+  if (oldCid && oldCid !== newCid) { const old = getUser(oldCid); if (old) db.prepare('DELETE FROM matter_access WHERE draft_id = ? AND email = ?').run(draftId, old.email); }
+  if (newCid && newCid !== oldCid) grantAccess(draftId, getUser(newCid).email, byId);
+}
 const folderOk = (f, user) => f && f.firm_id === user.firm_id;
 // every folder inside this one, at any depth (and this one)
 function folderTree(id) {
@@ -1063,8 +1081,8 @@ app.post('/api/folders', auth, teamOnly, (req, res) => {
   const parent = req.body?.parentId ? getFolder(req.body.parentId) : null;
   if (req.body?.parentId && !folderOk(parent, req.user)) return res.status(404).json({ error: 'Folder not found' });
   const clientId = parent ? parent.client_id : (req.body?.clientId ? Number(req.body.clientId) : null);
-  const siblings = db.prepare('SELECT name FROM folders WHERE firm_id = ? AND client_id IS ? AND parent_id IS ?').all(req.user.firm_id, clientId, parent?.id ?? null);
-  if (siblings.some((s) => s.name.toLowerCase() === name.toLowerCase())) return res.status(409).json({ error: 'There is already a folder with that name here' });
+  if (!parent && clientId && !firmClient(req.user.firm_id, clientId)) return res.status(400).json({ error: 'Unknown client' });
+  if (folderNameTaken(req.user.firm_id, clientId, parent?.id ?? null, name)) return res.status(409).json({ error: 'There is already a folder with that name here' });
   const t = now();
   const id = db.prepare('INSERT INTO folders (firm_id, client_id, parent_id, name, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?)')
     .run(req.user.firm_id, clientId, parent?.id ?? null, name, req.user.id, t, t).lastInsertRowid;
@@ -1079,19 +1097,26 @@ app.patch('/api/folders/:id', auth, teamOnly, (req, res) => {
   if ('name' in b) {
     const name = String(b.name || '').trim().slice(0, 80);
     if (!name) return res.status(400).json({ error: 'Give the folder a name' });
+    if (folderNameTaken(req.user.firm_id, f.client_id, f.parent_id, name, f.id)) return res.status(409).json({ error: 'There is already a folder with that name here' });
     db.prepare('UPDATE folders SET name = ?, updated_at = ? WHERE id = ?').run(name, now(), f.id);
+    f.name = name;
   }
   if ('parentId' in b || 'clientId' in b) { // move: into another folder, or to the top of a client's space
     const parent = b.parentId ? getFolder(b.parentId) : null;
     if (b.parentId && !folderOk(parent, req.user)) return res.status(404).json({ error: 'Folder not found' });
     if (parent && folderTree(f.id).includes(parent.id)) return res.status(400).json({ error: 'A folder can’t go inside itself' });
     const clientId = parent ? parent.client_id : (b.clientId ? Number(b.clientId) : null);
-    db.prepare('UPDATE folders SET parent_id = ?, client_id = ?, updated_at = ? WHERE id = ?').run(parent?.id ?? null, clientId, now(), f.id);
-    // everything inside moves with it to the same client
+    if (!parent && clientId && !firmClient(req.user.firm_id, clientId)) return res.status(400).json({ error: 'Unknown client' });
+    if (folderNameTaken(req.user.firm_id, clientId, parent?.id ?? null, f.name, f.id)) return res.status(409).json({ error: 'There is already a folder with that name there' });
+    // everything inside moves with it to the same client (checked above, so these updates can't fail half-way)
     const ids = folderTree(f.id), ph = ids.map(() => '?').join(',');
-    db.prepare(`UPDATE folders SET client_id = ? WHERE id IN (${ph})`).run(clientId, ...ids);
-    db.prepare(`UPDATE drafts SET client_id = ? WHERE folder_id IN (${ph}) AND parent_id IS NULL`).run(clientId, ...ids);
-    if (clientId) for (const d of db.prepare(`SELECT id FROM drafts WHERE folder_id IN (${ph}) AND parent_id IS NULL`).all(...ids)) grantAccess(d.id, getUser(clientId).email, req.user.id);
+    const inside = db.prepare(`SELECT id, client_id FROM drafts WHERE folder_id IN (${ph}) AND parent_id IS NULL`).all(...ids);
+    try {
+      db.prepare('UPDATE folders SET parent_id = ?, client_id = ?, updated_at = ? WHERE id = ?').run(parent?.id ?? null, clientId, now(), f.id);
+      db.prepare(`UPDATE folders SET client_id = ? WHERE id IN (${ph})`).run(clientId, ...ids);
+      db.prepare(`UPDATE drafts SET client_id = ? WHERE folder_id IN (${ph}) AND parent_id IS NULL`).run(clientId, ...ids);
+    } catch (err) { console.warn('folder move:', err.message); return res.status(400).json({ error: 'That move isn’t possible' }); }
+    for (const d of inside) changeClient(d.id, d.client_id, clientId, req.user.id);
   }
   res.json({ ok: true });
 });
@@ -1111,7 +1136,8 @@ app.get('/api/clients', auth, teamOnly, (req, res) => {
   res.json({ clients: db.prepare(`SELECT id, name, email, title, color, pass_hash != '' AS active FROM users u WHERE role = 'client' AND pass_hash != '!sample' AND (
       id IN (SELECT client_id FROM drafts WHERE firm_id = ?)
       OR id IN (SELECT client_id FROM firm_clients WHERE firm_id = ?)
-      OR email IN (SELECT a.email FROM matter_access a JOIN drafts d ON d.id = a.draft_id WHERE d.firm_id = ?)) ORDER BY name`).all(req.user.firm_id, req.user.firm_id, req.user.firm_id) });
+      OR email IN (SELECT a.email FROM matter_access a JOIN drafts d ON d.id = a.draft_id WHERE d.firm_id = ?)) ORDER BY name`).all(req.user.firm_id, req.user.firm_id, req.user.firm_id)
+    .map((c) => ({ ...c, email: /\.invalid$/i.test(c.email) ? '' : c.email })) });
 });
 
 // --- drafts
@@ -1133,7 +1159,7 @@ app.post('/api/drafts', auth, teamOnly, (req, res) => {
   if (folderId && !folderOk(folder, req.user)) return res.status(404).json({ error: 'Folder not found' });
   if (!title || !String(title).trim()) return res.status(400).json({ error: 'Case title is required' });
   let cid = folder ? folder.client_id : clientId ? Number(clientId) : null; // in a folder: that folder's client
-  if (cid && !db.prepare("SELECT 1 FROM users WHERE id = ? AND role = 'client'").get(cid)) return res.status(400).json({ error: 'Unknown client' });
+  if (cid && !folder && !firmClient(req.user.firm_id, cid)) return res.status(400).json({ error: 'Unknown client' });
   if (newClient?.name?.trim() && isDemoFirm(req.user.firm_id)) return res.status(403).json({ error: 'This is the shared demo firm — sign up your own firm (free) to invite real people.' });
   if (newClient?.name?.trim()) {
     const email = String(newClient.email || '').toLowerCase().trim();
@@ -1228,13 +1254,15 @@ app.get('/api/drafts/:id', auth, loadDraft, (req, res) => {
   const activity = db.prepare(`SELECT a.lane, a.action, a.created_at, u.name AS author FROM activity a LEFT JOIN users u ON u.id = a.author_id
                                WHERE a.draft_id = ? AND (a.lane IS NULL OR a.lane IN (${ph})) ORDER BY a.id DESC LIMIT 40`).all(d.id, ...visible);
   // people this viewer may know about: the firm's team plus this matter's client
-  const people = db.prepare("SELECT * FROM users WHERE (role = 'team' AND firm_id = ?) OR id = ?").all(m.firm_id ?? -1, m.client_id ?? -1).map(publicUser);
+  // a client sees who the lawyers are (names and colours), never their emails or permissions
+  const people = db.prepare("SELECT * FROM users WHERE (role = 'team' AND firm_id = ?) OR id = ?").all(m.firm_id ?? -1, m.client_id ?? -1).map(publicUser)
+    .map((p) => (req.user.role === 'team' || p.id === req.user.id ? p : { id: p.id, name: p.name, role: p.role, title: p.title, color: p.color, head: p.head }));
   const head = people.find((p) => p.head) || null;
   // open associate requests are internal to the firm
   const requests = req.user.role !== 'team' ? [] : db.prepare(`SELECT r.id, r.kind, r.content, r.created_at, r.requested_by, u.name AS requester, u.color AS requester_color
     FROM requests r JOIN users u ON u.id = r.requested_by WHERE r.draft_id = ? AND r.status = 'pending' ORDER BY r.id`).all(d.id);
   // the matter's details, with this document's own id, name, folder and page set-up
-  const draft = { ...m, id: d.id, matterId: m.id, docName: docName(d), folder: d.folder || null, headMade: headMade(m), page: pageOf(d), client: m.client_id ? publicUser(getUser(m.client_id)) : null };
+  const draft = { ...m, id: d.id, matterId: m.id, tracking: req.user.role === 'team' ? m.tracking : undefined, docName: docName(d), folder: d.folder || null, headMade: headMade(m), page: pageOf(d), client: m.client_id ? publicUser(getUser(m.client_id)) : null };
   res.json({ draft, documents: matterDocs(m.id), folders: matterFolders(m), lanes, comments, activity, people, head, requests, presence: presenceFor(d.id) });
 });
 
@@ -1258,9 +1286,10 @@ app.patch('/api/drafts/:id', auth, loadDraft, (req, res) => {
     const folder = b.folderId ? getFolder(b.folderId) : null;
     if (b.folderId && !folderOk(folder, req.user)) return res.status(404).json({ error: 'Folder not found' });
     const cid = folder ? folder.client_id : (b.moveClientId ? Number(b.moveClientId) : null);
-    if (cid && !db.prepare("SELECT 1 FROM users WHERE id = ? AND role = 'client'").get(cid)) return res.status(400).json({ error: 'Unknown client' });
+    if (cid && !folder && !firmClient(req.user.firm_id, cid)) return res.status(400).json({ error: 'Unknown client' });
     db.prepare('UPDATE drafts SET folder_id = ?, client_id = ?, updated_at = ? WHERE id = ?').run(folder?.id ?? null, cid, now(), d.id);
-    if (cid && cid !== d.client_id) grantAccess(d.id, getUser(cid).email, req.user.id);
+    changeClient(d.id, d.client_id, cid, req.user.id);
+    d.client_id = cid;
   }
   // page size, orientation and margins (Page Setup and the ruler): this document's own
   if ('page' in b && req.user.role === 'team') {
@@ -1293,10 +1322,10 @@ app.patch('/api/drafts/:id', auth, loadDraft, (req, res) => {
     }
     if ('clientId' in (req.body || {})) {
       const cid = req.body.clientId ? Number(req.body.clientId) : null;
-      const cl = cid ? db.prepare("SELECT * FROM users WHERE id = ? AND role = 'client'").get(cid) : null;
+      const cl = cid ? firmClient(req.user.firm_id, cid) : null;
       if (cid && !cl) return res.status(400).json({ error: 'Unknown client' });
       db.prepare('UPDATE drafts SET client_id = ? WHERE id = ?').run(cl ? cl.id : null, d.id);
-      if (cl) grantAccess(d.id, cl.email, req.user.id); // the new client can see the matter
+      changeClient(d.id, d.client_id, cl ? cl.id : null, req.user.id); // the new client can see the case; the old one no longer
       logActivity(d.id, null, cl ? `set the client to ${cl.name}` : 'removed the client', req.user.id);
     }
     db.prepare('UPDATE drafts SET updated_at = ? WHERE id = ?').run(now(), d.id);
@@ -1490,7 +1519,7 @@ app.post('/api/drafts/:id/live', auth, loadDraft, (req, res) => {
   const lane = LANES.includes(b.lane) && canSeeLane(req.user, b.lane) ? b.lane : null;
   const para = lane && Number.isInteger(b.para) && b.para >= 0 ? b.para : null;
   db.prepare(`INSERT INTO live (draft_id, user_id, lane, para, typing_at, seen_at) VALUES (?,?,?,?,?,?)
-    ON CONFLICT(draft_id, user_id) DO UPDATE SET lane = excluded.lane, para = excluded.para, typing_at = COALESCE(excluded.typing_at, live.typing_at), seen_at = excluded.seen_at`)
+    ON CONFLICT(draft_id, user_id) DO UPDATE SET lane = excluded.lane, para = excluded.para, typing_at = excluded.typing_at, seen_at = excluded.seen_at`)
     .run(d.id, req.user.id, lane, para, b.typing ? t : null, t);
   // only what this viewer may know: a client never learns who is in the team draft
   const people = db.prepare('SELECT l.lane, l.para, l.typing_at, u.* FROM live l JOIN users u ON u.id = l.user_id WHERE l.draft_id = ? AND l.seen_at > ? AND u.disabled = 0 AND u.id != ?')
@@ -1498,7 +1527,8 @@ app.post('/api/drafts/:id/live', auth, loadDraft, (req, res) => {
     .filter((r) => req.user.role === 'team' || r.role !== 'team' || !r.lane || canSeeLane(req.user, r.lane))
     .map((r) => {
       const seen = r.lane && canSeeLane(req.user, r.lane);
-      return { ...publicUser(r), lane: seen ? r.lane : null, para: seen ? r.para : null, typing: !!(seen && r.typing_at > t - 4000) };
+      const who = req.user.role === 'team' ? publicUser(r) : { id: r.id, name: r.name, role: r.role, title: r.title, color: r.color, head: !!r.head };
+      return { ...who, lane: seen ? r.lane : null, para: seen ? r.para : null, typing: !!(seen && r.typing_at > t - 4000) };
     });
   // each sheet's change counter and who changed it last; a fingerprint of the remarks and of the matter
   const revs = {}, lanes = LANES.filter((l) => canSeeLane(req.user, l));
