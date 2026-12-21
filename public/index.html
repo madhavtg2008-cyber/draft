@@ -128,6 +128,7 @@
   <section id="app" class="app hidden">
     <aside class="rail">
       <div class="rail-brand"><span class="mark sm">§</span>Zoit<button type="button" id="railMenu" class="rail-menu" aria-expanded="false" aria-label="Cases menu"><span id="railMenuLabel">Cases</span><i>☰</i></button></div>
+      <button type="button" id="homeBtn" class="rail-clients rail-home team-only"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 9.2 10 3.5l7 5.7V16a1 1 0 0 1-1 1h-3.8v-4.6H7.8V17H4a1 1 0 0 1-1-1z"/></svg>Home</button>
       <button type="button" id="clientsBtn" class="rail-clients team-only"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5.5a1.5 1.5 0 0 1 1.5-1.5h4l1.6 1.8H16a1.5 1.5 0 0 1 1.5 1.5v7.7A1.5 1.5 0 0 1 16 16.5H4A1.5 1.5 0 0 1 2.5 15z"/></svg>Clients</button>
       <button type="button" id="railCase" class="rail-case team-only hidden" title="Back to this case"></button>
       <div class="rail-label">Cases</div>
@@ -178,6 +179,7 @@
     </aside>
 
     <nav id="tabBar" class="tab-bar" aria-label="Sections">
+      <button type="button" data-tab="home" class="team-only"><svg viewBox="0 0 24 24"><path d="M3.5 11 12 4l8.5 7v8.5a1 1 0 0 1-1 1H15v-6H9v6H4.5a1 1 0 0 1-1-1z"/></svg>Home</button>
       <button type="button" data-tab="clients" class="team-only"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4.5l2 2.2H19a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Clients</button>
       <button type="button" data-tab="matters" class="client-only"><svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg>Cases</button>
       <button type="button" data-tab="team" class="team-only"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.8-3.4 3-5 5.5-5s4.7 1.6 5.5 5"/><circle cx="17" cy="9" r="2.4"/><path d="M15.5 14.2c2.2.2 3.9 1.7 4.5 4.8"/></svg>Team</button>
@@ -219,6 +221,7 @@
           </aside>
         </div>
       </section>
+      <section id="home" class="home-page hidden" aria-label="Home"></section>
       <div id="emptyState" class="empty hidden"><div class="mark lg">§</div><p>Select a case.</p></div>
 
       <div id="workspace" class="workspace hidden">

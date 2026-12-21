@@ -24,6 +24,7 @@ tabBar.addEventListener('click', (e) => {
   if (tab !== 'account') closeProfile();
   if (tab !== 'team' && typeof closeTeam === 'function') closeTeam();
   if (tab !== 'matters') setRailOpen(false);
+  if (tab === 'home') $('#homeBtn').click();
   if (tab === 'clients') $('#clientsBtn').click();
   if (tab === 'team') $('#teamBtn').click();
   if (tab === 'matters') setRailOpen(!$('.rail').classList.contains('open'));
@@ -38,7 +39,8 @@ function markTab() {
   const on = !$('#profileMenu').classList.contains('hidden') ? 'account'
     : !$('#teamPanel').classList.contains('hidden') ? 'team'
     : $('.rail').classList.contains('open') ? 'matters'
-    : !$('#explorer').classList.contains('hidden') ? 'clients' : '';
+    : !$('#explorer').classList.contains('hidden') ? 'clients'
+    : !$('#home').classList.contains('hidden') ? 'home' : '';
   $$('[data-tab]', tabBar).forEach((b) => b.classList.toggle('on', b.dataset.tab === on));
 }
 document.addEventListener('click', () => setTimeout(markTab, 0));

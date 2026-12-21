@@ -85,6 +85,7 @@ const canDelete = (it) => it && it.kind !== 'c' && isHead();
 // ---------- showing and hiding ----------
 function showExplorer(loc, fromHistory = false) {
   if (state.me?.role !== 'team') return;
+  hideHome();
   if (loc) setLoc(loc, false);
   const was = !exEl.classList.contains('hidden');
   exEl.classList.remove('hidden');
@@ -107,12 +108,13 @@ function showCaseLinks() {
   $('#exBack').classList.toggle('hidden', !title);
   if (title) $('#exBack').innerHTML = `← <span>Back to ${esc(title)}</span>`;
   $('#railCase').classList.toggle('hidden', !title);
-  $('#railCase').classList.toggle('on', !!title && !open);
+  $('#railCase').classList.toggle('on', !!title && !open && homeEl.classList.contains('hidden'));
   if (title) $('#railCase').innerHTML = `<small>Open case</small><b>${esc(title)}</b>`;
 }
 function backToCase() {
   if (!state.cur) return;
   hideExplorer();
+  hideHome();
   history.pushState({ zoit: 'case' }, '', location.pathname);
 }
 $('#exBack').addEventListener('click', backToCase);
@@ -121,8 +123,8 @@ $('#railCase').addEventListener('click', backToCase);
 window.addEventListener('popstate', (e) => {
   if (state.me?.role !== 'team' || state.lane) return;
   if (e.state?.zoit === 'clients') showExplorer(undefined, true);
-  else if (state.cur) hideExplorer();
-  else showExplorer(undefined, true);
+  else if (e.state?.zoit === 'case' && state.cur) { hideExplorer(); hideHome(); }
+  else showHome(true);
 });
 function setLoc(loc, render = true) {
   ex.loc = loc;
@@ -197,13 +199,33 @@ function renderExplorer() {
   const body = $('#exItems');
   body.className = `ex-items ${exView()}`;
   if (!ex.loaded) { body.innerHTML = '<div class="ex-empty-page"><span>Loading…</span></div>'; return; }
-  const home = loc.root && !searching ? homeHtml() : '';
+  const home = '';
   body.innerHTML = home + (ex.editing === 'new-client' ? newClientForm() : '') + (list.length ? (exView() === 'list' ? listHead() : '') + list.map((it) => itemHtml(it, searching)).join('')
     : `<div class="ex-empty-page">${loc.root ? '<b>No clients yet</b><span>Add your first client with “New client”.</span>' : '<b>This folder is empty</b><span>Make a folder or a draft here, or drop a Word or PDF file in.</span>'}</div>`);
   const input = $('.ex-rename', body);
   if (input) { input.focus(); input.select(); }
 }
-// Home: the top of Clients — a greeting, quick actions, the drafts worked on most recently, then the clients
+// ---------- Home: where lawyers start — a greeting, quick actions, recent cases, their clients ----------
+const homeEl = $('#home');
+async function showHome(fromHistory = false) {
+  if (state.me?.role !== 'team') return;
+  hideExplorer();
+  const was = !homeEl.classList.contains('hidden');
+  homeEl.classList.remove('hidden');
+  document.body.classList.add('home-on');
+  $('#homeBtn').classList.add('on');
+  if (!fromHistory && !was) history.pushState({ zoit: 'home' }, '', location.pathname);
+  showCaseLinks();
+  if (!ex.loaded) homeEl.innerHTML = '<div class="ex-empty-page"><span>Loading…</span></div>';
+  try { ex.data = await api('GET', '/api/explorer'); ex.loaded = true; } catch { /* show what we have */ }
+  if (!homeEl.classList.contains('hidden')) homeEl.innerHTML = homeHtml();
+}
+function hideHome() {
+  homeEl.classList.add('hidden');
+  document.body.classList.remove('home-on');
+  $('#homeBtn').classList.remove('on');
+}
+$('#homeBtn').addEventListener('click', async () => { if (state.lane) await closeDoc(true); showHome(); });
 function homeHtml() {
   const h = new Date().getHours(), first = esc((state.me?.name || '').split(' ')[0]);
   const hello = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
@@ -215,23 +237,28 @@ function homeHtml() {
     <div class="ex-quick">
       <button type="button" data-home="client">${ICON_CLIENT}<span><b>New client</b><small>Start a client's folder</small></span></button>
       <button type="button" data-home="draft">${ICON_DOC}<span><b>New draft</b><small>Blank, a template, or Word / PDF</small></span></button>
+      <button type="button" data-home="clients">${ICON_FOLDER}<span><b>Open Clients</b><small>All folders and drafts</small></span></button>
     </div>
     ${recent.length ? `<h2 class="ex-h2">Recent</h2><div class="ex-recent">${recent.map((d) => {
       const c = d.clientId ? clientById(d.clientId) : null;
       return `<button type="button" class="ex-rc" data-open-draft="${d.id}">${ICON_DOC}<span><b>${esc(d.title)}</b><small>${esc(c ? c.name : 'No client')} · ${ago(d.updatedAt)}</small></span></button>`;
     }).join('')}</div>` : ''}
     <h2 class="ex-h2">Clients</h2>
+    ${ex.data.clients.length ? `<div class="ex-recent">${ex.data.clients.map((c) => `<button type="button" class="ex-rc" data-open-client="${c.id}">${ICON_CLIENT}<span><b>${esc(c.name)}</b><small>${esc(c.title || 'Client')}</small></span></button>`).join('')}</div>`
+      : '<p class="home-none">No clients yet — add your first with “New client”.</p>'}
   </section>`;
 }
-$('#exItems').addEventListener('click', (e) => {
+homeEl.addEventListener('click', (e) => {
   const open = e.target.closest('[data-open-draft]');
-  if (open) { e.stopPropagation(); hideExplorer(); return openMatter(Number(open.dataset.openDraft)); }
+  if (open) { hideHome(); return openMatter(Number(open.dataset.openDraft)); }
+  const client = e.target.closest('[data-open-client]');
+  if (client) return showExplorer({ clientId: Number(client.dataset.openClient) });
   const quick = e.target.closest('[data-home]');
   if (!quick) return;
-  e.stopPropagation();
-  if (quick.dataset.home === 'client') $('#exNewClient').click();
+  if (quick.dataset.home === 'client') { showExplorer({ root: true }); setTimeout(() => $('#exNewClient').click(), 50); }
+  else if (quick.dataset.home === 'clients') showExplorer({ root: true });
   else { state.nfPreset = null; $('#newToggle').click(); }
-}, true);
+});
 const folderDescendants = (id) => { const out = [id]; for (let i = 0; i < out.length; i++) for (const f of ex.data.folders) if (f.parentId === out[i]) out.push(f.id); return out; };
 function listHead() {
   return '<div class="ex-row ex-head-row"><span>Name</span><span>Details</span><span>Modified</span></div>';
@@ -490,11 +517,12 @@ document.addEventListener('keydown', (e) => {
 const _showApp = showApp;
 showApp = async function () {
   await _showApp();
-  if (state.me?.role === 'team' && !state.lane) showExplorer();
+  if (state.me?.role === 'team' && !state.lane) showHome(true);
 };
 const _openMatter = openMatter;
 openMatter = async function (id) {
   hideExplorer();
+  hideHome();
   await _openMatter(id);
   // a draft the explorer hasn't heard of yet (just made, or made by someone else): fetch, then show where it lives
   const mid = state.cur?.draft.matterId ?? state.cur?.draft.id;
