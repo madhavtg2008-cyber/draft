@@ -44,85 +44,71 @@ $('#chooseForm').addEventListener('submit', async (e) => {
 });
 $('#chooseBack').addEventListener('click', endChoose);
 
-// ---------- billing: the firm's plan (the Team Head's seat; associates are free) ----------
-// Only the Team Head's seat is paid. A Team Head whose own seat isn't paid sees
-// this as a full screen ("Activate Zoit") until it is; until then their associates can only look.
+// ---------- your plan: every lawyer has their own ----------
+// New accounts get a 14-day free trial; "Upgrade" buys the plan (monthly or yearly) for yourself.
+// After the trial, Zoit still opens and shows everything, but editing waits for an upgrade.
 const planPanel = $('#planPanel');
 let billing = null;
 const rupees = (n) => `₹${Number(n).toLocaleString('en-IN')}`;
+const fmtDay = (t) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+const daysLeft = (t) => Math.max(0, Math.ceil((t - Date.now()) / 86400000));
 
 async function loadBilling() {
   try { billing = await api('GET', '/api/billing'); state.me = (await api('GET', '/api/me')).user; } catch { /* keep what we have */ }
 }
 function renderPlans() {
   if (!billing) return;
-  const head = isHead(), f = billing.firm, gate = state.me?.seat === 'pending';
-  planPanel.classList.toggle('gate', gate);
-  $('#plFirm').textContent = f.name;
-  $('#plTitle').textContent = gate ? 'Activate Zoit' : 'Billing';
-  const plan = billing.plans.find((p) => p.id === f.plan);
-  $('#plUsage').innerHTML = gate
-    ? `<p class="pl-intro">Choose a plan and pay for your seat to start using Zoit. Adding associates is free.</p>`
-    : `<div><b>${rupees(f.total)}</b> per ${plan.cycle}</div><div><b>${f.seats}</b> lawyer${f.seats === 1 ? '' : 's'} · associates are free</div>`;
-  // the plan, monthly or yearly — for the Team Head's seat; associates are free
-  const card = (p) => `<button class="pl-opt${p.id === f.plan ? ' on' : ''}" data-plan="${p.id}" ${head ? '' : 'disabled'}>
-      <span class="pl-opt-name">${p.name} <small>${p.cycle === 'year' ? 'yearly' : 'monthly'}</small></span>
-      <span class="pl-opt-price">${rupees(p.price)}<small> / ${p.cycle}</small></span>
-      ${p.cycle === 'year' ? `<span class="pl-save">${rupees(p.price / 12 | 0)} a month</span>` : ''}
+  const st = billing.state, plan = billing.plans.find((x) => x.id === billing.plan) || billing.plans[0];
+  $('#plFirm').textContent = state.me?.name || '';
+  $('#plTitle').textContent = 'Your plan';
+  $('#plUsage').innerHTML = st === 'active'
+    ? `<div><b>${plan.name}</b> · ${plan.cycle === 'year' ? 'yearly' : 'monthly'}</div><div>${billing.paidUntil ? `Paid until <b>${fmtDay(billing.paidUntil)}</b>` : 'Active'}</div>`
+    : st === 'trial'
+      ? `<div><b>Free trial</b></div><div><b>${daysLeft(billing.trialUntil)}</b> day${daysLeft(billing.trialUntil) === 1 ? '' : 's'} left · ends ${fmtDay(billing.trialUntil)}</div>`
+      : '<div><b>Your free trial has ended</b></div><div>Upgrade to keep editing — everything is still here.</div>';
+  const card = (x) => `<button class="pl-opt${x.id === plan.id ? ' on' : ''}" data-plan="${x.id}">
+      <span class="pl-opt-name">${x.name} <small>${x.cycle === 'year' ? 'yearly' : 'monthly'}</small></span>
+      <span class="pl-opt-price">${rupees(x.price)}<small> / ${x.cycle}</small></span>
+      ${x.cycle === 'year' ? `<span class="pl-save">${rupees(x.price / 12 | 0)} a month</span>` : ''}
     </button>`;
-  const pro = billing.plans.find((p) => p.perks);
-  const seats = billing.seats.filter((x) => x.head).map((x) => `<div class="pl-seat">
-      <div><b>${esc(x.name)}${x.id === state.me.id ? ' <small>(you)</small>' : ''}</b><small>${x.head ? 'Team Head' : 'Associate'} · ${esc(x.email)}</small></div>
-      ${x.status === 'active'
-        ? `<span class="pl-state on">Active${x.until ? ` · until ${new Date(x.until).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}` : ''}</span>`
-        : head ? `<button class="pl-pay" data-pay="${x.id}">Pay ${rupees(plan.price)}</button>` : '<span class="pl-state">Waiting for payment</span>'}
-    </div>`).join('');
+  const label = st === 'active' ? `Add another ${plan.cycle} — ${rupees(plan.price)}` : `Upgrade — pay ${rupees(plan.price)}`;
   $('#plList').innerHTML = `
-    <div class="pl-label">Plan <small>for the Team Head · associates free</small></div>
+    <div class="pl-label">Choose your plan</div>
     <div class="pl-opts">${billing.plans.map(card).join('')}</div>
-    ${pro?.perks ? `<p class="pl-perks">Pro adds: ${pro.perks.join(' · ')}</p>` : ''}
-    <div class="pl-label">Your seat</div>
-    <div class="pl-seats">${seats}</div>
-    ${gate ? '<button class="pl-out" id="plSignOut" type="button">Sign out</button>' : ''}`;
-  $('#plMsg').textContent = head ? '' : 'Only the Team Head manages billing.';
+    <button type="button" class="pl-upgrade" data-upgrade>${label}</button>
+    <p class="pl-perks">Your own plan — every lawyer pays for themselves. Clients always use Zoit free.</p>`;
 }
 async function openPlans() {
   closeProfile();
   if (typeof closeTeam === 'function') closeTeam();
   planPanel.classList.remove('hidden');
+  if (billing) renderPlans();
   await loadBilling();
   renderPlans();
 }
-function closePlans() {
-  if (state.me?.seat === 'pending') return; // can't skip activation
-  planPanel.classList.add('hidden'); $('#plMsg').textContent = '';
-}
+function closePlans() { planPanel.classList.add('hidden'); $('#plMsg').textContent = ''; }
 $('#pmPlan').addEventListener('click', openPlans);
 $('#plClose').addEventListener('click', closePlans);
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !planPanel.classList.contains('hidden')) { e.preventDefault(); closePlans(); } });
 document.addEventListener('mousedown', (e) => {
-  if (!planPanel.classList.contains('hidden') && !e.target.closest('#planPanel') && !e.target.closest('#pmPlan') && !e.target.closest('#tpList')) closePlans();
+  if (!planPanel.classList.contains('hidden') && !e.target.closest('#planPanel, #pmPlan, #meCard, #upgradeBtn, .home-upgrade, #viewOnly')) closePlans();
 });
 $('#plList').addEventListener('click', async (e) => {
-  if (e.target.closest('#plSignOut')) return $('#logoutBtn').click();
   const opt = e.target.closest('[data-plan]');
   if (opt && !opt.classList.contains('on')) {
     // switch on screen straight away, save in the background (and switch back if the save fails)
-    const before = { ...billing.firm }, p = billing.plans.find((x) => x.id === opt.dataset.plan);
-    const paid = before.price ? before.total / before.price : 0;
-    billing.firm = { ...before, plan: p.id, planName: p.name, cycle: p.cycle, price: p.price, total: paid * p.price };
-    if (state.me?.firm) state.me.firm = { ...state.me.firm, ...billing.firm };
-    renderPlans(); fillProfile();
-    try { state.me = (await api('POST', '/api/billing/plan', { plan: p.id })).user; }
-    catch (err) { billing.firm = before; if (state.me?.firm) state.me.firm = { ...state.me.firm, ...before }; renderPlans(); fillProfile(); $('#plMsg').textContent = err.message; }
+    const before = billing.plan;
+    billing.plan = opt.dataset.plan;
+    renderPlans();
+    try { state.me = (await api('POST', '/api/billing/plan', { plan: billing.plan })).user; fillProfile(); }
+    catch (err) { billing.plan = before; renderPlans(); $('#plMsg').textContent = err.message; }
     return;
   }
-  const pay = e.target.closest('[data-pay]');
-  if (pay) await payForSeats([Number(pay.dataset.pay)], pay);
+  const up = e.target.closest('[data-upgrade]');
+  if (up) await payForSeats([state.me.id], up);
 });
-// pay for one or more seats (also used from the Team panel)
+// pay for your plan (also used from the Team panel)
 async function payForSeats(ids, btn) {
-  const wasGate = planPanel.classList.contains('gate');
   const label = btn?.textContent;
   const busy = (on, text) => { if (btn) { btn.disabled = on; btn.textContent = on ? text : label; } };
   const done = async (r) => {
@@ -131,8 +117,8 @@ async function payForSeats(ids, btn) {
     renderPlans();
     fillProfile();
     if (typeof loadTeam === 'function') loadTeam();
-    confirmDone('Payment received — seat activated');
-    if (wasGate && state.me.seat === 'active') location.reload(); // seat paid: into the app
+    confirmDone('Payment received — your plan is active');
+    applyPlanUI();
   };
   $('#plMsg').textContent = '';
   try {
@@ -172,3 +158,16 @@ function loadCheckout() {
   });
   return checkoutLoading;
 }
+
+// ---------- Upgrade: a button while on the free trial (or after it), shown until the plan is paid ----------
+function applyPlanUI() {
+  const me = state.me, btn = $('#upgradeBtn');
+  if (!btn) return;
+  const st = me?.role === 'team' ? me.seat : null;
+  btn.classList.toggle('hidden', !st || st === 'active');
+  if (st === 'trial') btn.innerHTML = `Upgrade <small>${daysLeft(me.trialUntil)} day${daysLeft(me.trialUntil) === 1 ? '' : 's'} left</small>`;
+  if (st === 'expired') btn.innerHTML = 'Upgrade <small>trial ended</small>';
+}
+$('#upgradeBtn').addEventListener('click', openPlans);
+setInterval(applyPlanUI, 1500);
+$('#viewOnly').addEventListener('click', () => { if ($('#viewOnly').classList.contains('clickable')) openPlans(); });

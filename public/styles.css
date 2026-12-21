@@ -1569,3 +1569,24 @@ body.role-client .me-plan { display: none; }
 .pm-out.armed { background: #a3192f; border-color: #a3192f; color: #fff; }
 .pm-out-no { padding: 0 14px; border: 1px solid var(--line); color: var(--chalk); font-size: 12.5px; }
 .pm-out-no.hidden { display: none; }
+
+/* ---------- your plan: Upgrade ---------- */
+.upgrade-btn { position: absolute; top: 20px; right: 72px; z-index: 46; display: inline-flex; align-items: baseline; gap: 8px; height: 34px; padding: 0 14px; border-radius: 999px;
+  background: var(--chalk); color: var(--night); font: 600 12.5px var(--sans); align-items: center; }
+.upgrade-btn small { font-weight: 500; opacity: .7; }
+.upgrade-btn:hover { opacity: .9; }
+.upgrade-btn.hidden { display: none; }
+body:not(.role-team) .upgrade-btn { display: none; }
+.caption-right { padding-right: 52px; }
+body:has(#upgradeBtn:not(.hidden)) .caption-right, body:has(#upgradeBtn:not(.hidden)) .ex-top { padding-right: 230px; }
+.pl-upgrade { width: 100%; margin-top: 4px; padding: 13px; background: var(--chalk); color: var(--night); font: 600 13.5px var(--sans); letter-spacing: .02em; }
+.pl-upgrade:hover { opacity: .9; }
+.pl-upgrade:disabled { opacity: .5; }
+.home-upgrade { display: flex; align-items: center; justify-content: space-between; gap: 16px; width: 100%; padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--night-3); color: var(--chalk); text-align: left; }
+.home-upgrade b { display: block; font: 600 15px var(--sans); }
+.home-upgrade small { display: block; margin-top: 3px; font-size: 12.5px; color: var(--mute); }
+.home-upgrade em { flex: none; font-style: normal; padding: 9px 16px; border-radius: 999px; background: var(--chalk); color: var(--night); font: 600 12.5px var(--sans); }
+.home-upgrade.over { border-color: color-mix(in srgb, #c2283f 55%, transparent); }
+.view-only.clickable { cursor: pointer; }
+@media (max-width: 760px) { .upgrade-btn { display: none !important; } body:has(#upgradeBtn:not(.hidden)) .caption-right, body:has(#upgradeBtn:not(.hidden)) .ex-top { padding-right: 14px; } }

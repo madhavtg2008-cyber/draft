@@ -231,7 +231,12 @@ function homeHtml() {
   const hello = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
   const recent = [...ex.data.drafts].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 6);
   const waiting = ex.data.drafts.length;
+  const st = state.me?.seat, left = state.me?.trialUntil ? Math.max(0, Math.ceil((state.me.trialUntil - Date.now()) / 86400000)) : 0;
+  // on the free trial (or after it): a card to upgrade
+  const trial = st === 'trial' ? `<button type="button" class="home-upgrade" data-home="upgrade"><span><b>Free trial · ${left} day${left === 1 ? '' : 's'} left</b><small>Everything works during your trial. Upgrade any time to keep Zoit afterwards.</small></span><em>Upgrade</em></button>`
+    : st === 'expired' ? `<button type="button" class="home-upgrade over" data-home="upgrade"><span><b>Your free trial has ended</b><small>Everything is still here — upgrade to keep editing.</small></span><em>Upgrade</em></button>` : '';
   return `<section class="ex-home">
+    ${trial}
     <div class="ex-hello"><h1>${hello}, ${first}.</h1>
       <p>${ex.data.clients.length} client${ex.data.clients.length === 1 ? '' : 's'} · ${waiting} case${waiting === 1 ? '' : 's'}</p></div>
     <div class="ex-quick">
@@ -255,6 +260,7 @@ homeEl.addEventListener('click', (e) => {
   if (client) return showExplorer({ clientId: Number(client.dataset.openClient) });
   const quick = e.target.closest('[data-home]');
   if (!quick) return;
+  if (quick.dataset.home === 'upgrade') return openPlans();
   if (quick.dataset.home === 'client') { showExplorer({ root: true }); setTimeout(() => $('#exNewClient').click(), 50); }
   else if (quick.dataset.home === 'clients') showExplorer({ root: true });
   else { state.nfPreset = null; $('#newToggle').click(); }

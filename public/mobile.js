@@ -21,13 +21,13 @@ $('#topProfile').addEventListener('click', (e) => {
   else closeProfile();
 });
 // the name card at the bottom left: your subscription (Billing); clients have none
-$('#meCard').addEventListener('click', () => { if (state.me?.role === 'team' && state.me.firm) openPlans(); });
+$('#meCard').addEventListener('click', () => { if (state.me?.role === 'team') openPlans(); });
 function fillMe() {
   const me = state.me;
   if (!me) return;
   $('#topProfile').textContent = initials(me.name);
   $('#topProfile').style.setProperty('--c', me.color);
-  $('#meCard').classList.toggle('static', me.role !== 'team' || !me.firm);
+  $('#meCard').classList.toggle('static', me.role !== 'team');
 }
 setInterval(fillMe, 1000);
 placeProfileMenu();

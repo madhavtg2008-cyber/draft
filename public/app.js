@@ -24,7 +24,7 @@ const editor = () => $('#editor');
 async function api(method, url, body) {
   const res = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
   const data = await res.json().catch(() => ({}));
-  if (res.status === 402 && data.seatPending && typeof openPlans === 'function' && state.me?.head) openPlans(); // seat not paid yet (plans.js)
+  if (res.status === 402 && data.upgrade && typeof openPlans === 'function') openPlans(); // the free trial is over (plans.js)
   if (!res.ok) throw Object.assign(new Error(data.error || 'Request failed'), { status: res.status });
   return data;
 }
@@ -181,11 +181,12 @@ async function showApp() {
   $('#meAvatar').textContent = initials(me.name);
   $('#meAvatar').style.setProperty('--c', me.color);
   $('#matterTitle').contentEditable = me.role === 'team' ? 'plaintext-only' : 'false';
-  // an associate whose seat isn't paid can look around; one with no firm yet waits to be added
-  $('#viewOnly').classList.toggle('hidden', !(me.role === 'team' && !me.head && me.seat === 'pending'));
-  $('#viewOnly').textContent = me.firm ? "View only — your firm's Zoit plan isn't active yet. You can look around; editing opens once your Team Head activates it."
+  // after the free trial: look around, upgrade to edit; a lawyer with no firm yet waits to be added
+  const noFirm = me.role === 'team' && !me.firm, over = me.role === 'team' && me.seat === 'expired';
+  $('#viewOnly').classList.toggle('hidden', !(noFirm || over));
+  $('#viewOnly').classList.toggle('clickable', over);
+  $('#viewOnly').textContent = over ? 'Your free trial has ended — everything is still here. Tap to upgrade and keep editing.'
     : `You're not in a firm yet. Ask your Team Head to add ${me.email} in their Team panel — you'll see your firm's cases here once they do.`;
-  if (me.role === 'team' && me.head && me.seat === 'pending') { showEmpty(); return openPlans(); } // seat not paid yet: Activate Zoit (plans.js)
   // lawyers start on Home — no case opens first unless the address asks for one of its sheets
   if (me.role === 'team' && !LANES.includes(location.hash.slice(1))) { state.cur = null; $('#workspace').classList.add('hidden'); $('#emptyState').classList.add('hidden'); loadDrafts().catch(() => {}); return; }
   await loadDrafts();

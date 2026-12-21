@@ -162,6 +162,8 @@ for (const sql of [
   'ALTER TABLE drafts ADD COLUMN firm_id INTEGER',                         // the firm that owns the matter
   'ALTER TABLE users ADD COLUMN tour_done INTEGER NOT NULL DEFAULT 0',     // has seen the first-time tutorial
   'ALTER TABLE users ADD COLUMN last_seen INTEGER',
+  'ALTER TABLE users ADD COLUMN trial_until INTEGER',                       // the end of a new lawyer's 14-day free trial
+  'ALTER TABLE users ADD COLUMN plan TEXT',                                // each lawyer's own plan: monthly or yearly
   'ALTER TABLE users ADD COLUMN seat_status TEXT',                         // a lawyer's paid seat: 'active' or 'pending' (₹250/month each)
   'ALTER TABLE users ADD COLUMN seat_until INTEGER',                       // paid up to (owner-activated or paid online)
   'ALTER TABLE users ADD COLUMN invite_sent INTEGER NOT NULL DEFAULT 0',   // the associate's invite goes out once their seat is paid                        // last time they used the site (owner dashboard: who is on now)
@@ -216,26 +218,42 @@ const publicUser = (u) => u && ({ id: u.id, name: u.name, email: u.email, role: 
 // ---------- seats: every lawyer (the Team Head too) is ₹250 a month ----------
 // A firm's lawyers can only use Zoit while their seat is active. An associate's invite email
 // goes out only once their seat has been paid for.
-// associates are free, but only work while their firm's Team Head has a paid seat
-const seatActive = (u) => !u || u.role !== 'team' || (u.seat_status === 'active' && (u.head || !u.firm_id
-  || !!db.prepare("SELECT 1 FROM users WHERE firm_id = ? AND head = 1 AND disabled = 0 AND seat_status = 'active'").get(u.firm_id)));
+// Every lawyer has their own plan. A new account gets a 14-day free trial; after it, they can still sign in
+// and look, but editing needs a paid plan ("Upgrade"). Clients never pay.
+//   'active' — paid (and not run out), or an early account from before plans began
+//   'trial'  — inside the free trial
+//   'expired' — trial over, or the paid period ran out
+const TRIAL_DAYS = 14;
+function seatState(u) {
+  if (!u || u.role !== 'team') return null;
+  if (u.seat_status === 'active' && (!u.seat_until || u.seat_until > now())) return 'active';
+  if (u.trial_until && u.trial_until > now()) return 'trial';
+  return 'expired';
+}
+const seatActive = (u) => !u || u.role !== 'team' || seatState(u) !== 'expired';
+const userPlan = (u) => PLANS[u?.plan] || PLANS.monthly;
+const startTrial = (uid) => db.prepare("UPDATE users SET trial_until = COALESCE(trial_until, ?) WHERE id = ?").run(now() + TRIAL_DAYS * 86400000, uid);
 const firmSeats = (firmId) => db.prepare("SELECT id, name, email, head, seat_status, seat_until, invite_sent, pass_hash FROM users WHERE role = 'team' AND disabled = 0 AND firm_id = ? ORDER BY head DESC, name").all(firmId)
   .map((x) => ({ id: x.id, name: x.name, email: x.email, head: !!x.head, status: x.seat_status === 'active' ? 'active' : 'pending', until: x.seat_until, inviteSent: !!x.invite_sent, joined: !!x.pass_hash }));
 function firmInfo(u) {
   if (u?.role !== 'team' || !u.firm_id) return null;
-  const f = getFirm(u.firm_id), seats = firmSeats(f.id);
-  const active = seats.filter((x) => x.status === 'active').length, p = planOf(f);
-  const paid = seats.filter((x) => x.head && x.status === 'active').length; // only the Team Head's seat is paid; associates are free
-  return { id: f.id, name: f.name, plan: p.id, planName: p.name, cycle: p.cycle, price: p.price, seats: seats.length, activeSeats: active, pendingSeats: seats.length - active, total: paid * p.price };
+  const f = getFirm(u.firm_id);
+  return { id: f.id, name: f.name };
 }
-// mark a seat active (a Team Head's for the plan's period); an associate gets their invite email at this point
+// a lawyer's paid plan: extended by its period from today (or from when it would have run out)
 function activateSeat(uid, origin, days) {
   const u = getUser(uid);
   if (!u || u.role !== 'team') return null;
-  days = days || planOf(getFirm(u.firm_id)).days;
+  days = days || userPlan(u).days;
   const until = Math.max(now(), u.seat_until || 0) + days * 86400000;
   db.prepare("UPDATE users SET seat_status = 'active', seat_until = ? WHERE id = ?").run(until, uid);
-  if (!u.head && !u.invite_sent && !isDemoFirm(u.firm_id)) {
+  sendInvite(uid, origin);
+  return getUser(uid);
+}
+// an associate's welcome email, once, when their Team Head adds them
+function sendInvite(uid, origin) {
+  const u = getUser(uid);
+  if (u && !u.head && u.firm_id && !u.invite_sent && !isDemoFirm(u.firm_id)) {
     const head = db.prepare('SELECT name FROM users WHERE firm_id = ? AND head = 1').get(u.firm_id);
     sendMail({
       to: u.email, subject: 'You have been added to Zoit',
@@ -244,21 +262,22 @@ function activateSeat(uid, origin, days) {
     });
     db.prepare('UPDATE users SET invite_sent = 1 WHERE id = ?').run(uid);
   }
-  return getUser(uid);
 }
 // the shared demo logins: every visitor gets the tour (the browser remembers it per visit)
 const isDemoAccount = (u) => /@lexdraft.test$/i.test(u?.email || '');
 // the site owner(s): OWNER_EMAIL, comma-separated. Only they can open the dashboard at /admin.
 const OWNERS = String(process.env.OWNER_EMAIL || '').toLowerCase().split(',').map((x) => x.trim()).filter(Boolean);
 const isOwner = (u) => !!u && OWNERS.includes(String(u.email).toLowerCase());
-const meUser = (u) => u && { ...publicUser(u), firm: firmInfo(u), seat: u.role === 'team' ? (seatActive(u) ? 'active' : 'pending') : null, seatUntil: u.seat_until || null, demo: isDemoAccount(u), owner: isOwner(u), tourDone: isDemoAccount(u) ? false : !!u.tour_done };
+const meUser = (u) => u && { ...publicUser(u), firm: firmInfo(u), seat: seatState(u), seatUntil: u.seat_until || null, trialUntil: u.trial_until || null,
+  plan: u.role === 'team' ? (({ id, name, cycle, price }) => ({ id, name, cycle, price }))(userPlan(u)) : null, demo: isDemoAccount(u), owner: isOwner(u), tourDone: isDemoAccount(u) ? false : !!u.tour_done };
 // a new law firm: its own workspace on the Free plan, with this person as Team Head
 function createHead(name, email, passHash, firmName) {
   const fid = createFirm(firmName || `${String(name).trim()}'s firm`);
   // the Team Head's own seat is paid like everyone's (the site owner's firm, and local testing, start active)
-  const seat = OWNERS.includes(String(email).toLowerCase()) || DEMO ? 'active' : 'pending';
+  const seat = OWNERS.includes(String(email).toLowerCase()) || DEMO ? 'active' : 'pending'; // everyone else: a free trial (below)
   const id = db.prepare('INSERT INTO users (name, email, role, title, color, head, pass_hash, firm_id, seat_status, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)')
     .run(String(name).trim().slice(0, 80), email, 'team', 'Team Head', PALETTE[0], 1, passHash, fid, seat, Date.now()).lastInsertRowid;
+  if (seat !== 'active') startTrial(id);
   try { seedSampleMatter(fid, getUser(id)); } catch (err) { console.error('sample matter:', err.message); } // never block sign-up
   return id;
 }
@@ -808,7 +827,7 @@ if (db.prepare("SELECT 1 FROM users WHERE role = 'team' AND firm_id IS NULL").ge
 
 // lawyers who were already using Zoit before seats were introduced keep working
 db.prepare("UPDATE users SET seat_status = 'active' WHERE role = 'team' AND seat_status IS NULL").run();
-db.prepare("UPDATE users SET seat_status = 'active' WHERE role = 'team' AND head = 0 AND firm_id IS NOT NULL AND seat_status != 'active'").run(); // associates are free
+db.prepare("UPDATE users SET trial_until = ? WHERE role = 'team' AND (seat_status IS NULL OR seat_status != 'active') AND trial_until IS NULL").run(now() + TRIAL_DAYS * 86400000);
 
 // ---------- realtime (Server-Sent Events) ----------
 const streams = new Set(); // { res, user, draftId }
@@ -875,11 +894,12 @@ function auth(req, res, next) {
   const row = userFromToken(parseCookies(req).lex_session);
   if (!row || (isDemoAccount(row) && !(DEMO || DEMO_LOGINS))) return res.status(401).json({ error: 'Not signed in' }); // demo accounts are off
   req.user = row;
-  // a seat that isn't paid yet: a Team Head can only reach billing (and sign out) until it is;
-  // an associate can sign in and look around, but can't change anything
-  if (!seatActive(row) && !SEAT_FREE_PATHS.some((p) => req.path === p || req.originalUrl.startsWith(p))) {
-    if (!row.head && req.method === 'GET') return next();
-    return res.status(402).json({ error: row.head ? 'Activate your Zoit seat to continue' : row.firm_id ? VIEW_ONLY : NO_FIRM, seatPending: true });
+  // after the free trial (or when a paid plan runs out): look around, but upgrade to change anything;
+  // a lawyer who isn't in a firm yet can only look
+  const free = SEAT_FREE_PATHS.some((p) => req.path === p || req.originalUrl.startsWith(p));
+  if (!free && req.method !== 'GET') {
+    if (!seatActive(row)) return res.status(402).json({ error: TRIAL_OVER, upgrade: true });
+    if (row.role === 'team' && !row.firm_id) return res.status(402).json({ error: NO_FIRM, seatPending: true });
   }
   // remember when they were last here (at most once a minute) for the owner's "using it now"
   if (!row.last_seen || now() - row.last_seen > 60000) db.prepare('UPDATE users SET last_seen = ? WHERE id = ?').run(now(), row.id);
@@ -934,11 +954,11 @@ app.post('/api/auth/login', (req, res) => {
 });
 // a lawyer tries to join their firm before the Team Head has added them
 // an associate added by their Team Head, whose seat hasn't been paid for yet
-const VIEW_ONLY = "View only — your firm's Zoit plan isn't active yet. Ask your Team Head to activate it.";
+const TRIAL_OVER = 'Your free trial has ended — upgrade your plan to keep editing.';
 const NO_FIRM = "You're not in a firm yet — ask your Team Head to add your email in their Team panel.";
 // an associate's own account, before any firm has added them
-const createAssociate = (name, email, passHash) => db.prepare("INSERT INTO users (name, email, role, title, color, pass_hash, firm_id, seat_status, created_at) VALUES (?,?,'team','Associate',?,?,NULL,'pending',?)")
-  .run(String(name).trim().slice(0, 80), email, nextColor(), passHash, now()).lastInsertRowid;
+const createAssociate = (name, email, passHash) => { const id = db.prepare("INSERT INTO users (name, email, role, title, color, pass_hash, firm_id, seat_status, created_at) VALUES (?,?,'team','Associate',?,?,NULL,'pending',?)")
+  .run(String(name).trim().slice(0, 80), email, nextColor(), passHash, now()).lastInsertRowid; startTrial(id); return id; };
 app.post('/api/auth/register', (req, res) => {
   const { name, email, password, company } = req.body || {};
   if (!name || !email || !password || password.length < 6) return res.status(400).json({ error: 'Name, email and a 6+ character password are required' });
@@ -1826,22 +1846,24 @@ app.post('/api/team', auth, headOnly, (req, res) => {
   if (!name || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return res.status(400).json({ error: 'Enter their name and a valid email' });
   const existing = userByEmail(email);
   if (existing?.role === 'team' && !existing.disabled && !existing.firm_id) { // made their own account: bring them in
-    db.prepare("UPDATE users SET firm_id = ?, head = 0, seat_status = 'pending', invite_sent = 0 WHERE id = ?").run(req.user.firm_id, existing.id);
-    activateSeat(existing.id, originOf(req));
+    db.prepare("UPDATE users SET firm_id = ?, head = 0, invite_sent = 0 WHERE id = ?").run(req.user.firm_id, existing.id);
+    startTrial(existing.id);
+    sendInvite(existing.id, originOf(req));
     return res.json({ ok: true, id: existing.id });
   }
   if (existing?.role === 'team' && !existing.disabled) return res.status(409).json({ error: existing.firm_id === req.user.firm_id ? 'They are already on the team' : 'That person already belongs to another firm on Zoit' });
   if (existing && existing.role !== 'team') return res.status(409).json({ error: 'That email belongs to a client account' });
-  // associates are free: they're in straight away and get their invite email now
+  // they get their own free trial and their invite email now; after the trial they upgrade their own plan
   let uid;
   if (existing) { // someone removed earlier: bring them back into this firm
-    db.prepare("UPDATE users SET name = ?, disabled = 0, head = 0, firm_id = ?, seat_status = 'pending', invite_sent = 0 WHERE id = ?").run(name, req.user.firm_id, existing.id);
+    db.prepare("UPDATE users SET name = ?, disabled = 0, head = 0, firm_id = ?, invite_sent = 0 WHERE id = ?").run(name, req.user.firm_id, existing.id);
     uid = existing.id;
   } else {
     uid = db.prepare("INSERT INTO users (name, email, role, title, color, pass_hash, firm_id, seat_status, created_at) VALUES (?,?,?,?,?,?,?,'pending',?)")
       .run(name, email, 'team', String(req.body?.title || 'Associate').slice(0, 60), nextColor(), '', req.user.firm_id, now()).lastInsertRowid;
   }
-  activateSeat(uid, originOf(req));
+  startTrial(uid);
+  sendInvite(uid, originOf(req));
   res.json({ ok: true, id: uid });
 });
 
@@ -1921,45 +1943,41 @@ async function razorpay(method, apiPath, body) {
 }
 app.get('/api/plans', (req, res) => res.json({ plans: Object.values(PLANS), currency: CURRENCY }));
 app.get('/api/billing', auth, teamOnly, (req, res) => {
-  if (!req.user.firm_id) return res.status(404).json({ error: NO_FIRM });
-  res.json({ plans: Object.values(PLANS), currency: CURRENCY, firm: firmInfo(req.user), seats: firmSeats(req.user.firm_id), payments: PAYMENTS_READY || DEMO,
-    razorpayKey: PAYMENTS_READY ? RZP_ID : null }); // the key id is public; the secret never leaves the server
+  const u = req.user;
+  res.json({ plans: Object.values(PLANS), currency: CURRENCY, plan: userPlan(u).id, state: seatState(u), trialUntil: u.trial_until || null, paidUntil: u.seat_until || null,
+    payments: PAYMENTS_READY || DEMO, razorpayKey: PAYMENTS_READY ? RZP_ID : null }); // the key id is public; the secret never leaves the server
 });
-app.post('/api/billing/plan', auth, headOnly, (req, res) => {
+app.post('/api/billing/plan', auth, teamOnly, (req, res) => {
   if (!PLANS[req.body?.plan]) return res.status(400).json({ error: 'Unknown plan' });
-  db.prepare('UPDATE firms SET plan = ? WHERE id = ?').run(req.body.plan, req.user.firm_id);
-  res.json({ user: meUser(req.user) });
+  db.prepare('UPDATE users SET plan = ? WHERE id = ?').run(req.body.plan, req.user.id);
+  res.json({ user: meUser(getUser(req.user.id)) });
 });
 // pay for seats: the Team Head's own and/or associates' — an associate's invite goes out once paid
-app.post('/api/billing/pay', auth, headOnly, (req, res) => {
-  const ids = (Array.isArray(req.body?.ids) ? req.body.ids : []).map(Number);
-  const mine = firmSeats(req.user.firm_id).filter((x) => ids.includes(x.id));
-  if (!mine.length) return res.status(400).json({ error: 'Choose whose seat to pay for' });
+app.post('/api/billing/pay', auth, teamOnly, (req, res) => {
+  const mine = [{ id: req.user.id }]; // each lawyer pays for their own plan
   if (PAYMENTS_READY) return res.status(400).json({ error: 'Pay with the checkout — refresh the page and try again.' });
   if (!DEMO) {
     return res.status(501).json({ error: 'Online payment is being set up. To activate now, pay Zoit directly and your seat will be switched on.', manual: true });
   }
   for (const x of mine) activateSeat(x.id, originOf(req));
-  res.json({ user: meUser(getUser(req.user.id)), seats: firmSeats(req.user.firm_id) });
+  res.json({ user: meUser(getUser(req.user.id)) });
 });
 // 1. create a Razorpay order for these seats, at the firm's plan price (worked out here, never taken from the page)
-app.post('/api/billing/order', auth, headOnly, async (req, res) => {
+app.post('/api/billing/order', auth, teamOnly, async (req, res) => {
   if (!PAYMENTS_READY) return res.status(501).json({ error: 'Online payment is not set up yet', manual: true });
-  const ids = (Array.isArray(req.body?.ids) ? req.body.ids : []).map(Number);
-  const seats = firmSeats(req.user.firm_id).filter((x) => ids.includes(x.id));
-  if (!seats.length) return res.status(400).json({ error: 'Choose whose seat to pay for' });
-  const plan = planOf(getFirm(req.user.firm_id));
+  const seats = [{ id: req.user.id }]; // each lawyer pays for their own plan
+  const plan = userPlan(req.user);
   const amount = plan.price * seats.length * 100; // paise
   if (amount < 100) return res.status(400).json({ error: 'The amount is too small to charge' });
   try {
     const order = await razorpay('POST', '/orders', {
-      amount, currency: 'INR', receipt: `zoit-${req.user.firm_id}-${now()}`.slice(0, 40),
-      notes: { firm: String(req.user.firm_id), plan: plan.id, seats: seats.map((x) => x.id).join(',') },
+      amount, currency: 'INR', receipt: `zoit-${req.user.id}-${now()}`.slice(0, 40),
+      notes: { user: String(req.user.id), plan: plan.id },
     });
     db.prepare('INSERT INTO payments (firm_id, user_id, order_id, amount, currency, plan, seats, created_at) VALUES (?,?,?,?,?,?,?,?)')
-      .run(req.user.firm_id, req.user.id, order.id, order.amount, order.currency, plan.id, JSON.stringify(seats.map((x) => x.id)), now());
+      .run(req.user.firm_id || 0, req.user.id, order.id, order.amount, order.currency, plan.id, JSON.stringify(seats.map((x) => x.id)), now());
     res.json({ order_id: order.id, amount: order.amount, currency: order.currency, key: RZP_ID,
-      description: `Zoit ${plan.name} · ${plan.cycle === 'year' ? 'yearly' : 'monthly'} · ${seats.length} seat${seats.length > 1 ? 's' : ''}`,
+      description: `Zoit ${plan.name} · ${plan.cycle === 'year' ? 'yearly' : 'monthly'}`,
       prefill: { name: req.user.name, email: req.user.email } });
   } catch (err) {
     console.warn('razorpay order:', err.message);
@@ -1968,12 +1986,12 @@ app.post('/api/billing/order', auth, headOnly, async (req, res) => {
   }
 });
 // 3. Razorpay says it's paid: check its signature (HMAC-SHA256 of "order_id|payment_id" with the key secret)
-app.post('/api/billing/verify', auth, headOnly, (req, res) => {
+app.post('/api/billing/verify', auth, teamOnly, (req, res) => {
   const { razorpay_order_id: orderId, razorpay_payment_id: paymentId, razorpay_signature: signature } = req.body || {};
   if (!orderId || !paymentId || !signature) return res.status(400).json({ error: 'The payment details are incomplete' });
   if (!PAYMENTS_READY) return res.status(501).json({ error: 'Online payment is not set up yet' });
   const pay = db.prepare('SELECT * FROM payments WHERE order_id = ?').get(String(orderId));
-  if (!pay || pay.firm_id !== req.user.firm_id) return res.status(400).json({ error: 'Unknown payment' });
+  if (!pay || pay.user_id !== req.user.id) return res.status(400).json({ error: 'Unknown payment' });
   const expected = crypto.createHmac('sha256', RZP_SECRET).update(`${orderId}|${paymentId}`).digest('hex');
   const given = String(signature);
   if (given.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(given), Buffer.from(expected))) {
@@ -1981,10 +1999,10 @@ app.post('/api/billing/verify', auth, headOnly, (req, res) => {
   }
   if (pay.status !== 'paid') { // each payment counts once
     db.prepare("UPDATE payments SET status = 'paid', payment_id = ?, paid_at = ? WHERE id = ?").run(String(paymentId), now(), pay.id);
-    const days = (PLANS[pay.plan] || planOf(getFirm(pay.firm_id))).days;
+    const days = (PLANS[pay.plan] || userPlan(req.user)).days;
     for (const uid of JSON.parse(pay.seats)) activateSeat(uid, originOf(req), days);
   }
-  res.json({ ok: true, user: meUser(getUser(req.user.id)), seats: firmSeats(req.user.firm_id) });
+  res.json({ ok: true, user: meUser(getUser(req.user.id)) });
 });
 app.patch('/api/firm', auth, headOnly, (req, res) => {
   const name = String(req.body?.name || '').trim().slice(0, 80);

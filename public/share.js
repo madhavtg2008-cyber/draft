@@ -248,7 +248,8 @@ function fillProfile() {
   $('#pmAdmin').classList.toggle('hidden', !me.owner); // only the site owner
   if (me.firm) {
     $('#pmFirm').textContent = me.firm.name;
-    $('#pmPlanName').textContent = `${me.firm.planName} · ${me.firm.cycle === 'year' ? 'Yearly' : 'Monthly'} ›`;
+    $('#pmPlanName').textContent = me.seat === 'trial' ? `Free trial · ${Math.max(0, Math.ceil((me.trialUntil - Date.now()) / 86400000))} days left ›`
+      : me.seat === 'expired' ? 'Trial ended · Upgrade ›' : `${me.plan?.name || 'Standard'} · ${me.plan?.cycle === 'year' ? 'Yearly' : 'Monthly'} ›`;
   }
 }
 new MutationObserver(fillProfile).observe($('#app'), { attributes: true, attributeFilter: ['class'] });
