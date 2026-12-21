@@ -1528,3 +1528,15 @@ body.ex-on #workspace, body.ex-on #emptyState { visibility: hidden; }
 .home-none { margin: 0; font-size: 13.5px; color: var(--mute); }
 body.home-on #workspace, body.home-on #emptyState { visibility: hidden; }
 @media (max-width: 760px) { .home-page { position: fixed; top: 58px; left: 0; right: 0; bottom: calc(62px + env(safe-area-inset-bottom)); z-index: 30; padding: 20px 16px 30px; } #homeBtn { display: none !important; } }
+
+/* pop-out panels (Team, Billing, Share case, Case details, Account) follow the chosen theme too */
+.team-panel:not(.gate), .share-panel, .edit-panel, .profile-menu {
+  --paper: var(--night-2); --paper-2: var(--night-3); --ink: var(--chalk); --rule: var(--line); --graphite: var(--mute); --pencil: var(--ui-dim);
+  background: var(--night-2); color: var(--chalk); border: 1px solid var(--line);
+}
+.team-panel:not(.gate) input, .team-panel:not(.gate) select, .share-panel input, .edit-panel input, .edit-panel select, .profile-menu input {
+  background: var(--night); color: var(--chalk); border-color: var(--line); color-scheme: dark;
+}
+:root[data-theme="white"] .team-panel input, :root[data-theme="white"] .edit-panel input, :root[data-theme="white"] .edit-panel select { color-scheme: light; }
+.team-panel:not(.gate) .btn-primary, .share-panel .btn-primary, .edit-panel .btn-primary, .profile-menu .btn-primary { background: var(--chalk); color: var(--night); }
+.sp-result button:hover, .sp-copy:hover { color: var(--night); }
