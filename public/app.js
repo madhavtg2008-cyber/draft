@@ -139,6 +139,7 @@ function typewriter() {
   step();
 }
 function showAuth() {
+  $('#boot')?.remove();
   closeStream();
   document.body.className = '';
   $('#app').classList.add('hidden');
@@ -170,6 +171,7 @@ $$('.demo button').forEach((b) => b.addEventListener('click', () => {
 // ---------- app shell ----------
 async function showApp() {
   const me = state.me;
+  $('#boot')?.remove();
   document.body.className = `role-${me.role}${me.head ? ' is-head' : ''}`;
   document.documentElement.style.setProperty('--me', me.color);
   $('#auth').classList.add('hidden');
@@ -184,9 +186,9 @@ async function showApp() {
   $('#viewOnly').textContent = me.firm ? "View only — your firm's Zoit plan isn't active yet. You can look around; editing opens once your Team Head activates it."
     : `You're not in a firm yet. Ask your Team Head to add ${me.email} in their Team panel — you'll see your firm's cases here once they do.`;
   if (me.role === 'team' && me.head && me.seat === 'pending') { showEmpty(); return openPlans(); } // seat not paid yet: Activate Zoit (plans.js)
+  // lawyers start on Home — no case opens first unless the address asks for one of its sheets
+  if (me.role === 'team' && !LANES.includes(location.hash.slice(1))) { state.cur = null; $('#workspace').classList.add('hidden'); $('#emptyState').classList.add('hidden'); loadDrafts().catch(() => {}); return; }
   await loadDrafts();
-  // lawyers start on Home (Clients) — no case opens first unless the address asks for one of its sheets
-  if (me.role === 'team' && !LANES.includes(location.hash.slice(1))) { state.cur = null; $('#workspace').classList.add('hidden'); $('#emptyState').classList.add('hidden'); return; }
   const pick = state.drafts.find((d) => d.id === Number(lsGet('lex_last'))) || state.drafts[0];
   if (pick) { await openMatter(pick.id); route(); } else showEmpty();
 }

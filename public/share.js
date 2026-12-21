@@ -4,6 +4,7 @@
 // ---------- joining a matter from a shared link: just a name, no password ----------
 let joinToken = null;
 async function showJoin(token) {
+  $('#boot')?.remove();
   joinToken = token;
   $('#auth').classList.add('hidden');
   $('#app').classList.add('hidden');

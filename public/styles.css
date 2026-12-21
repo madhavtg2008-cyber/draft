@@ -1556,3 +1556,8 @@ body.home-on #workspace, body.home-on #emptyState { visibility: hidden; }
 .me-plan { display: block; margin-top: 2px; letter-spacing: .04em !important; text-transform: none !important; color: var(--chalk) !important; opacity: .75; }
 body.role-client .me-plan { display: none; }
 @media (max-width: 760px) { .top-profile { display: none; } .caption-right { padding-right: 0; } .ex-top { padding-right: 14px; } }
+
+/* while Zoit starts: its mark, softly pulsing, instead of a black screen */
+.boot { position: fixed; inset: 0; z-index: 200; display: grid; place-items: center; background: var(--night); color: var(--chalk); }
+.boot .mark { animation: bootPulse 1.4s ease-in-out infinite; }
+@keyframes bootPulse { 50% { opacity: .35; } }

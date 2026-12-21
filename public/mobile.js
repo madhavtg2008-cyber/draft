@@ -27,9 +27,7 @@ function fillMe() {
   if (!me) return;
   $('#topProfile').textContent = initials(me.name);
   $('#topProfile').style.setProperty('--c', me.color);
-  const f = me.firm;
-  $('#mePlan').textContent = f ? `${f.planName} · ₹${f.total.toLocaleString('en-IN')}/${f.cycle} ›` : '';
-  $('#meCard').classList.toggle('static', me.role !== 'team' || !f);
+  $('#meCard').classList.toggle('static', me.role !== 'team' || !me.firm);
 }
 setInterval(fillMe, 1000);
 placeProfileMenu();
