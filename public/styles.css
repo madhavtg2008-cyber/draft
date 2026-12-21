@@ -1564,3 +1564,8 @@ body.role-client .me-plan { display: none; }
 
 /* signing out lives in the profile menu (top right / Account), not on the name card */
 .rail-foot #logoutBtn { display: none; }
+.pm-out-row { display: flex; gap: 8px; margin-top: 8px; }
+.pm-out-row .pm-out { flex: 1; margin-top: 0; }
+.pm-out.armed { background: #a3192f; border-color: #a3192f; color: #fff; }
+.pm-out-no { padding: 0 14px; border: 1px solid var(--line); color: var(--chalk); font-size: 12.5px; }
+.pm-out-no.hidden { display: none; }

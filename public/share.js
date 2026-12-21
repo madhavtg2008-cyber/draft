@@ -260,7 +260,21 @@ $('#profileBtn').addEventListener('click', (e) => {
 });
 document.addEventListener('mousedown', (e) => { if (!e.target.closest('.profile, #profileMenu, #topProfile, #tabBar [data-tab="account"]') && !e.target.closest('.tour-card')) closeProfile(); });
 $$('.theme-opt').forEach((b) => b.addEventListener('click', () => applyTheme(b.dataset.theme)));
-$('#pmOut').addEventListener('click', () => { closeProfile(); $('#logoutBtn').click(); });
+// signing out asks first: "Yes, sign out" or Cancel, right in the menu
+function resetSignOut() { $('#pmOut').classList.remove('armed'); $('#pmOut').textContent = 'Sign out'; $('#pmOutNo').classList.add('hidden'); }
+$('#pmOut').addEventListener('click', () => {
+  if (!$('#pmOut').classList.contains('armed')) {
+    $('#pmOut').classList.add('armed');
+    $('#pmOut').textContent = 'Yes, sign out';
+    $('#pmOutNo').classList.remove('hidden');
+    return;
+  }
+  resetSignOut();
+  closeProfile();
+  $('#logoutBtn').click();
+});
+$('#pmOutNo').addEventListener('click', resetSignOut);
+new MutationObserver(() => { if ($('#profileMenu').classList.contains('hidden')) resetSignOut(); }).observe($('#profileMenu'), { attributes: true, attributeFilter: ['class'] });
 
 // ---------- Copy link: share without emailing, and copy the private link ----------
 async function copyText(text) {
