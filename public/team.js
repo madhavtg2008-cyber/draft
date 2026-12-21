@@ -43,7 +43,8 @@ function openTeam() {
   $('#teamBtn').classList.add('on');
   renderTeam();
   loadTeam();
-  if (isHead()) $('#tpAdd').elements.name.focus();
+  // on a computer, ready to type a new lawyer's name; on a phone just show the team (no keyboard popping up)
+  if (isHead() && !matchMedia('(max-width: 760px)').matches) $('#tpAdd').elements.name.focus();
 }
 function closeTeam() {
   teamPanel.classList.add('hidden');
