@@ -24,7 +24,7 @@ const ex = {
 
 // ---------- data ----------
 async function loadExplorer() {
-  try { ex.data = await api('GET', '/api/explorer'); } catch (err) { ledger(err.message); }
+  try { ex.data = await api('GET', '/api/explorer'); ex.loaded = true; } catch (err) { ledger(err.message); }
   // a place that no longer exists: back to the nearest one that does
   if (ex.loc.folderId && !folderById(ex.loc.folderId)) ex.loc = { clientId: ex.loc.clientId };
   if (ex.loc.clientId && !ex.data.clients.some((c) => c.id === ex.loc.clientId)) ex.loc = { root: true };
@@ -83,19 +83,47 @@ const canChange = (it) => it && it.kind !== 'c' && (isHead() || !it.ref.headMade
 const canDelete = (it) => it && it.kind !== 'c' && isHead();
 
 // ---------- showing and hiding ----------
-function showExplorer(loc) {
+function showExplorer(loc, fromHistory = false) {
   if (state.me?.role !== 'team') return;
   if (loc) setLoc(loc, false);
+  const was = !exEl.classList.contains('hidden');
   exEl.classList.remove('hidden');
   $('#clientsBtn').classList.add('on');
   document.body.classList.add('ex-on');
+  if (!fromHistory && !was) history.pushState({ zoit: 'clients' }, '', location.pathname); // so Back returns to the case
+  showCaseLinks();
   loadExplorer();
 }
 function hideExplorer() {
   exEl.classList.add('hidden');
   $('#clientsBtn').classList.remove('on');
   document.body.classList.remove('ex-on');
+  showCaseLinks();
 }
+// the case you were in stays one click away: at the top of Clients, and in the side bar
+function showCaseLinks() {
+  const title = state.cur?.draft.title;
+  const open = !exEl.classList.contains('hidden');
+  $('#exBack').classList.toggle('hidden', !title);
+  if (title) $('#exBack').innerHTML = `← <span>Back to ${esc(title)}</span>`;
+  $('#railCase').classList.toggle('hidden', !title);
+  $('#railCase').classList.toggle('on', !!title && !open);
+  if (title) $('#railCase').innerHTML = `<small>Open case</small><b>${esc(title)}</b>`;
+}
+function backToCase() {
+  if (!state.cur) return;
+  hideExplorer();
+  history.pushState({ zoit: 'case' }, '', location.pathname);
+}
+$('#exBack').addEventListener('click', backToCase);
+$('#railCase').addEventListener('click', backToCase);
+// the browser's Back and Forward move between Clients and the case
+window.addEventListener('popstate', (e) => {
+  if (state.me?.role !== 'team' || state.lane) return;
+  if (e.state?.zoit === 'clients') showExplorer(undefined, true);
+  else if (state.cur) hideExplorer();
+  else showExplorer(undefined, true);
+});
 function setLoc(loc, render = true) {
   ex.loc = loc;
   ex.sel = null; ex.editing = null; ex.confirm = null; ex.q = '';
@@ -168,11 +196,42 @@ function renderExplorer() {
   const list = newRow ? [newRow, ...items] : items;
   const body = $('#exItems');
   body.className = `ex-items ${exView()}`;
-  body.innerHTML = (ex.editing === 'new-client' ? newClientForm() : '') + (list.length ? (exView() === 'list' ? listHead() : '') + list.map((it) => itemHtml(it, searching)).join('')
+  if (!ex.loaded) { body.innerHTML = '<div class="ex-empty-page"><span>Loading…</span></div>'; return; }
+  const home = loc.root && !searching ? homeHtml() : '';
+  body.innerHTML = home + (ex.editing === 'new-client' ? newClientForm() : '') + (list.length ? (exView() === 'list' ? listHead() : '') + list.map((it) => itemHtml(it, searching)).join('')
     : `<div class="ex-empty-page">${loc.root ? '<b>No clients yet</b><span>Add your first client with “New client”.</span>' : '<b>This folder is empty</b><span>Make a folder or a draft here, or drop a Word or PDF file in.</span>'}</div>`);
   const input = $('.ex-rename', body);
   if (input) { input.focus(); input.select(); }
 }
+// Home: the top of Clients — a greeting, quick actions, the drafts worked on most recently, then the clients
+function homeHtml() {
+  const h = new Date().getHours(), first = esc((state.me?.name || '').split(' ')[0]);
+  const hello = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+  const recent = [...ex.data.drafts].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 6);
+  const waiting = ex.data.drafts.length;
+  return `<section class="ex-home">
+    <div class="ex-hello"><h1>${hello}, ${first}.</h1>
+      <p>${ex.data.clients.length} client${ex.data.clients.length === 1 ? '' : 's'} · ${waiting} case${waiting === 1 ? '' : 's'}</p></div>
+    <div class="ex-quick">
+      <button type="button" data-home="client">${ICON_CLIENT}<span><b>New client</b><small>Start a client's folder</small></span></button>
+      <button type="button" data-home="draft">${ICON_DOC}<span><b>New draft</b><small>Blank, a template, or Word / PDF</small></span></button>
+    </div>
+    ${recent.length ? `<h2 class="ex-h2">Recent</h2><div class="ex-recent">${recent.map((d) => {
+      const c = d.clientId ? clientById(d.clientId) : null;
+      return `<button type="button" class="ex-rc" data-open-draft="${d.id}">${ICON_DOC}<span><b>${esc(d.title)}</b><small>${esc(c ? c.name : 'No client')} · ${ago(d.updatedAt)}</small></span></button>`;
+    }).join('')}</div>` : ''}
+    <h2 class="ex-h2">Clients</h2>
+  </section>`;
+}
+$('#exItems').addEventListener('click', (e) => {
+  const open = e.target.closest('[data-open-draft]');
+  if (open) { e.stopPropagation(); hideExplorer(); return openMatter(Number(open.dataset.openDraft)); }
+  const quick = e.target.closest('[data-home]');
+  if (!quick) return;
+  e.stopPropagation();
+  if (quick.dataset.home === 'client') $('#exNewClient').click();
+  else { state.nfPreset = null; $('#newToggle').click(); }
+}, true);
 const folderDescendants = (id) => { const out = [id]; for (let i = 0; i < out.length; i++) for (const f of ex.data.folders) if (f.parentId === out[i]) out.push(f.id); return out; };
 function listHead() {
   return '<div class="ex-row ex-head-row"><span>Name</span><span>Details</span><span>Modified</span></div>';
@@ -441,6 +500,8 @@ openMatter = async function (id) {
   const mid = state.cur?.draft.matterId ?? state.cur?.draft.id;
   if (state.me?.role === 'team' && mid && !ex.data.drafts.some((x) => x.id === mid)) { try { ex.data = await api('GET', '/api/explorer'); } catch { /* breadcrumbs can wait */ } }
   renderCrumbs();
+  showCaseLinks();
+  if (state.me?.role === 'team') history.pushState({ zoit: 'case' }, '', location.pathname); // Back returns to Clients
 };
 function renderCrumbs() {
   const box = $('#matterCrumbs');

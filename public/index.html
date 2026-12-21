@@ -84,7 +84,7 @@
           <label><input type="radio" name="kind" value="associate" /><span>Associate</span></label>
         </div>
         <input name="firmName" class="for-firm" placeholder="Firm name" />
-        <p class="kind-note for-client">You'll see the matters your lawyer shares with you.</p>
+        <p class="kind-note for-client">You'll see the cases your lawyer shares with you.</p>
         <p class="kind-note for-firm">Starting a firm? You'll be its Team Head. Added by your firm? You'll join it.</p>
         <p class="kind-note for-associate">Your Team Head adds this email to bring you into the firm.</p>
         <button class="btn-primary" type="submit">Continue</button>
@@ -117,7 +117,7 @@
       <p class="join-sub" id="joinSub"></p>
       <form id="joinForm" class="auth-form">
         <input name="name" required maxlength="80" placeholder="Your full name, as your lawyer has it" autocomplete="name" />
-        <button class="btn-primary" type="submit">Open the matter</button>
+        <button class="btn-primary" type="submit">Open the case</button>
       </form>
       <div id="joinError" class="auth-error"></div>
     </div>
@@ -127,9 +127,10 @@
   <div id="viewOnly" class="view-only hidden">View only — your Team Head hasn't paid for your seat yet. You can look around; editing opens once it's paid.</div>
   <section id="app" class="app hidden">
     <aside class="rail">
-      <div class="rail-brand"><span class="mark sm">§</span>Zoit<button type="button" id="railMenu" class="rail-menu" aria-expanded="false" aria-label="Matters menu"><span id="railMenuLabel">Matters</span><i>☰</i></button></div>
+      <div class="rail-brand"><span class="mark sm">§</span>Zoit<button type="button" id="railMenu" class="rail-menu" aria-expanded="false" aria-label="Cases menu"><span id="railMenuLabel">Cases</span><i>☰</i></button></div>
       <button type="button" id="clientsBtn" class="rail-clients team-only"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2.5 5.5a1.5 1.5 0 0 1 1.5-1.5h4l1.6 1.8H16a1.5 1.5 0 0 1 1.5 1.5v7.7A1.5 1.5 0 0 1 16 16.5H4A1.5 1.5 0 0 1 2.5 15z"/></svg>Clients</button>
-      <div class="rail-label">Matters</div>
+      <button type="button" id="railCase" class="rail-case team-only hidden" title="Back to this case"></button>
+      <div class="rail-label">Cases</div>
       <nav id="matterList" class="matters"></nav>
       <div class="team-only">
         <button id="newToggle" class="rail-new">+ New draft</button>
@@ -138,7 +139,7 @@
           <input type="hidden" name="folderId" />
           <input name="title" required placeholder="Draft title, e.g. Share Purchase — Acme" />
           <input name="counterparty" placeholder="Other side (optional)" />
-          <input name="matterDate" type="date" title="Matter date (optional) — hearing, deadline, signing…" />
+          <input name="matterDate" type="date" title="Case date (optional) — hearing, deadline, signing…" />
           <label class="nf-label">Client</label>
           <select name="clientId" id="clientSelect"></select>
           <div id="newClientFields" class="nf-group hidden">
@@ -178,13 +179,14 @@
 
     <nav id="tabBar" class="tab-bar" aria-label="Sections">
       <button type="button" data-tab="clients" class="team-only"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4.5l2 2.2H19a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>Clients</button>
-      <button type="button" data-tab="matters" class="client-only"><svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg>Matters</button>
+      <button type="button" data-tab="matters" class="client-only"><svg viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4M9 12h6M9 16h6"/></svg>Cases</button>
       <button type="button" data-tab="team" class="team-only"><svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.2"/><path d="M3.5 19c.8-3.4 3-5 5.5-5s4.7 1.6 5.5 5"/><circle cx="17" cy="9" r="2.4"/><path d="M15.5 14.2c2.2.2 3.9 1.7 4.5 4.8"/></svg>Team</button>
       <button type="button" data-tab="account"><svg viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.6"/><path d="M4.5 20c1-4 4-6 7.5-6s6.5 2 7.5 6"/></svg>Account</button>
     </nav>
     <main class="main">
       <section id="explorer" class="explorer hidden" aria-label="Clients">
         <header class="ex-top">
+          <button type="button" id="exBack" class="ex-back-case hidden" title="Back to the case you were in"></button>
           <button type="button" id="exUp" class="ex-up" title="Up one level (Backspace)">↑</button>
           <nav id="exCrumbs" class="ex-crumbs"></nav>
           <input id="exSearch" class="ex-search" type="search" placeholder="Search clients, folders and drafts" autocomplete="off" />
@@ -217,24 +219,24 @@
           </aside>
         </div>
       </section>
-      <div id="emptyState" class="empty hidden"><div class="mark lg">§</div><p>Select a matter.</p></div>
+      <div id="emptyState" class="empty hidden"><div class="mark lg">§</div><p>Select a case.</p></div>
 
       <div id="workspace" class="workspace hidden">
         <header class="caption">
           <div class="caption-left">
             <nav id="matterCrumbs" class="matter-crumbs team-only" aria-label="Where this draft lives"></nav>
-            <div class="kicker client-only">In the matter of</div>
+            <div class="kicker client-only">In the case of</div>
             <h1 id="matterTitle" class="title" spellcheck="false"></h1>
             <div id="matterSub" class="sub"></div>
-            <label class="mdate" title="The matter's date — hearing, deadline, signing…">
+            <label class="mdate" title="The case's date — hearing, deadline, signing…">
               <svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="11" rx="1.5"/><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3"/></svg>
               <input type="date" id="matterDate" />
               <span id="matterDateText" class="mdate-text"></span>
             </label>
             <div class="edit-wrap team-only">
-              <button id="editBtn" class="edit-btn" title="Edit the matter's name and details"><svg viewBox="0 0 16 16"><path d="M11.5 2.5l2 2-8 8H3.5v-2z"/></svg>Edit details</button>
+              <button id="editBtn" class="edit-btn" title="Edit the case's name and details"><svg viewBox="0 0 16 16"><path d="M11.5 2.5l2 2-8 8H3.5v-2z"/></svg>Edit details</button>
               <form id="editPanel" class="edit-panel hidden">
-                <div class="sp-title">Matter details</div>
+                <div class="sp-title">Case details</div>
                 <label class="ep-field"><span>Name</span><input name="title" required maxlength="200" /></label>
                 <label class="ep-field"><span>Other side</span><input name="counterparty" maxlength="200" placeholder="Optional" /></label>
                 <label class="ep-field"><span>Client</span><select name="clientId" id="epClient"></select></label>
@@ -247,7 +249,7 @@
                 <div id="epError" class="ep-error"></div>
                 <div class="ep-actions"><button type="button" id="epCancel" class="ep-link">Cancel</button><button type="submit" class="btn-primary sm">Save changes</button></div>
                 <div class="ep-danger">
-                  <button type="button" id="epDelete" class="ep-delete">Delete matter</button>
+                  <button type="button" id="epDelete" class="ep-delete">Delete case</button>
                   <div id="epConfirm" class="ep-confirm hidden">
                     <p>Delete <b id="epConfirmName"></b> and all its drafts, remarks and history? This can't be undone.</p>
                     <div class="ep-actions"><button type="button" id="epNo" class="ep-link">Cancel</button><button type="button" id="epYes" class="ep-yes">Yes, delete</button></div>
@@ -287,10 +289,10 @@
                 </div>
               </div>
               <div class="share team-only">
-                <button id="shareBtn" class="share-btn">Share matter</button>
+                <button id="shareBtn" class="share-btn">Share case</button>
                 <div id="sharePanel" class="share-panel hidden">
-                  <div class="sp-title">Share this matter</div>
-                  <p class="sp-note">Your whole team can always see this matter. Clients only see it if they are listed here — they get a private link and must type the full name you enter.</p>
+                  <div class="sp-title">Share this case</div>
+                  <p class="sp-note">Your whole team can always see this case. Clients only see it if they are listed here — they get a private link and must type the full name you enter.</p>
                   <form id="shareForm" class="sp-form">
                     <input name="email" type="email" required placeholder="Client's email" />
                     <input name="name" required placeholder="Client's full name — they must type it to get in" />
@@ -308,7 +310,7 @@
         </header>
 
         <!-- the documents in this matter, by folder; each has its own three sheets -->
-        <nav id="docStrip" class="doc-strip hidden" aria-label="Documents in this matter"></nav>
+        <nav id="docStrip" class="doc-strip hidden" aria-label="Documents in this case"></nav>
         <form id="docEdit" class="doc-edit hidden" autocomplete="off"></form>
         <datalist id="folderList"></datalist>
 

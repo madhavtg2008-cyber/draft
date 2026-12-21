@@ -300,7 +300,7 @@ This Agreement shall be governed by the laws of India, and the courts at Mumbai 
   c.run(id, 'client', 'We need a longer term — our product roadmap runs three years.', 'three (3) years', client.id, t - 3500000);
   c.run(id, 'client', 'Noted — we will reflect this after internal review.', null, head.id, t - 3000000);
   c.run(id, 'team', 'Should advisors sign their own NDAs before they see anything?', 'RETURN OF MATERIALS', head.id, t - 1700000);
-  logActivity(id, 'final', 'opened the sample matter', head.id);
+  logActivity(id, 'final', 'opened the sample case', head.id);
   logActivity(id, 'client', 'proposed changes to the term and disclosure clauses', client.id);
 }
 const getUser = (id) => db.prepare('SELECT * FROM users WHERE id = ?').get(id);
@@ -771,7 +771,7 @@ This Agreement shall be governed by the laws of India, and the courts at Mumbai 
   c.run(draftId, 'client', 'We need a longer term — our product roadmap runs three years.', 'three (3) years', client.id, t - 3500000);
   c.run(draftId, 'client', 'Noted. We will reflect this in the clean draft after internal review.', null, counsel.id, t - 3000000);
   c.run(draftId, 'team', 'Should the "advisors" carve-out require their own written NDAs?', 'RETURN OF MATERIALS', associate.id, t - 1700000);
-  logActivity(draftId, 'final', 'opened the matter', counsel.id);
+  logActivity(draftId, 'final', 'opened the case', counsel.id);
   logActivity(draftId, 'client', 'proposed changes to the term and disclosure clauses', client.id);
   logActivity(draftId, 'team', 'added a Return of Materials clause', associate.id);
 
@@ -791,7 +791,7 @@ Tenant shall deposit an amount equal to six (6) months' rent as security.`;
   const leaseId = db.prepare('INSERT INTO drafts (title, matter_no, client_id, status, created_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?)')
     .run('Commercial Lease — Harbour Tower', 'LD-2026-0157', client.id, 'drafting', counsel.id, t2, t2).lastInsertRowid;
   for (const lane of LANES) initLane(leaseId, lane, textToHtml(lease), counsel, 'Initial draft');
-  logActivity(leaseId, 'final', 'opened the matter', counsel.id);
+  logActivity(leaseId, 'final', 'opened the case', counsel.id);
   // the demo accounts are their own firm, walled off from every real one
   const fid = createFirm('Raman & Associates (demo)');
   db.prepare("UPDATE firms SET plan = 'team', demo = 1 WHERE id = ?").run(fid);
@@ -1111,7 +1111,7 @@ app.post('/api/drafts', auth, teamOnly, (req, res) => {
   const { title, clientId, newClient, counterparty, contentHtml, sourceName, page, matterDate, folderId } = req.body || {};
   const folder = folderId ? getFolder(folderId) : null;
   if (folderId && !folderOk(folder, req.user)) return res.status(404).json({ error: 'Folder not found' });
-  if (!title || !String(title).trim()) return res.status(400).json({ error: 'Matter title is required' });
+  if (!title || !String(title).trim()) return res.status(400).json({ error: 'Case title is required' });
   let cid = folder ? folder.client_id : clientId ? Number(clientId) : null; // in a folder: that folder's client
   if (cid && !db.prepare("SELECT 1 FROM users WHERE id = ? AND role = 'client'").get(cid)) return res.status(400).json({ error: 'Unknown client' });
   if (newClient?.name?.trim() && isDemoFirm(req.user.firm_id)) return res.status(403).json({ error: 'This is the shared demo firm — sign up your own firm (free) to invite real people.' });
@@ -1139,7 +1139,7 @@ app.post('/api/drafts', auth, teamOnly, (req, res) => {
   if (cl) grantAccess(id, cl.email, req.user.id);
   const note = imported ? `Imported ${String(sourceName || 'document').slice(0, 100)}` : `New ${TEMPLATES.find((x) => x.id === tpl).name.toLowerCase()}`;
   for (const lane of LANES) initLane(id, lane, body, req.user, note);
-  logActivity(id, 'final', 'opened the matter', req.user.id);
+  logActivity(id, 'final', 'opened the case', req.user.id);
   res.json({ draft: db.prepare('SELECT * FROM drafts WHERE id = ?').get(id) });
 });
 
@@ -1253,7 +1253,7 @@ app.patch('/api/drafts/:id', auth, loadDraft, (req, res) => {
     const md = String(req.body.matterDate || '');
     if (md && !/^\d{4}-\d{2}-\d{2}$/.test(md)) return res.status(400).json({ error: 'Invalid date' });
     db.prepare('UPDATE drafts SET matter_date = ?, updated_at = ? WHERE id = ?').run(md || null, now(), d.id);
-    logActivity(d.id, null, md ? `set the matter date to ${md}` : 'cleared the matter date', req.user.id);
+    logActivity(d.id, null, md ? `set the case date to ${md}` : 'cleared the case date', req.user.id);
   }
   if (status) {
     if (!STATUSES.includes(status)) return res.status(400).json({ error: 'Unknown status' });
@@ -1265,8 +1265,8 @@ app.patch('/api/drafts/:id', auth, loadDraft, (req, res) => {
   if (req.user.role === 'team') {
     if (title !== undefined) {
       const t = String(title).trim().slice(0, 200);
-      if (!t) return res.status(400).json({ error: 'The matter needs a name' });
-      if (t !== d.title) { db.prepare('UPDATE drafts SET title = ? WHERE id = ?').run(t, d.id); logActivity(d.id, null, `renamed the matter to "${t}"`, req.user.id); }
+      if (!t) return res.status(400).json({ error: 'The case needs a name' });
+      if (t !== d.title) { db.prepare('UPDATE drafts SET title = ? WHERE id = ?').run(t, d.id); logActivity(d.id, null, `renamed the case to "${t}"`, req.user.id); }
     }
     if ('counterparty' in (req.body || {})) {
       db.prepare('UPDATE drafts SET counterparty = ? WHERE id = ?').run(String(req.body.counterparty || '').trim().slice(0, 200) || null, d.id);
@@ -1728,7 +1728,7 @@ app.post('/api/drafts/:id/share', auth, teamOnly, loadDraft, toMatter, async (re
   const user = ensureClient(email, expected);
   grantAccess(d.id, email, req.user.id);
   if (!d.client_id && user.role === 'client') db.prepare('UPDATE drafts SET client_id = ? WHERE id = ?').run(user.id, d.id);
-  logActivity(d.id, null, `shared the matter with ${email}`, req.user.id);
+  logActivity(d.id, null, `shared the case with ${email}`, req.user.id);
   if (user.role === 'team') return res.json({ team: true, emailed: false }); // colleagues simply sign in
   const link = makeShareLink(d.id, email, req.user.id, originOf(req), expected);
   if (req.body?.notify === false) { // "Copy link": share without sending an email
@@ -1738,10 +1738,10 @@ app.post('/api/drafts/:id/share', auth, teamOnly, loadDraft, toMatter, async (re
   const mail = isDemoFirm(d.firm_id) ? { ok: false, demo: true } : await sendMail({ // no real email from the demo firm
     to: email,
     subject: `${req.user.name} shared "${d.title}" with you`,
-    heading: 'A matter has been shared with you',
-    lines: [`${name ? `Dear ${name},` : 'Hello,'}`, `${req.user.name} has shared the matter "${d.title}" (${d.matter_no}) with you on Zoit.`,
+    heading: 'A case has been shared with you',
+    lines: [`${name ? `Dear ${name},` : 'Hello,'}`, `${req.user.name} has shared the case "${d.title}" (${d.matter_no}) with you on Zoit.`,
       'Open it with the button below — no password needed. You will be asked for your name.'],
-    button: 'Open the matter', url: link,
+    button: 'Open the case', url: link,
     footer: `This link is personal to you and works for ${LINK_DAYS} days. Please don't forward it.`,
   });
   broadcast(d.id, 'draft', { by: req.user.name, kind: 'share' });
@@ -1755,7 +1755,7 @@ app.delete('/api/drafts/:id/access/:email', auth, teamOnly, loadDraft, toMatter,
   db.prepare('DELETE FROM share_links WHERE draft_id = ? AND email = ?').run(req.draft.id, email);
   const u = userByEmail(email);
   if (u && req.draft.client_id === u.id) db.prepare('UPDATE drafts SET client_id = NULL WHERE id = ?').run(req.draft.id);
-  logActivity(req.draft.id, null, `stopped sharing the matter with ${email}`, req.user.id);
+  logActivity(req.draft.id, null, `stopped sharing the case with ${email}`, req.user.id);
   res.json({ ok: true });
 });
 

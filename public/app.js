@@ -182,9 +182,11 @@ async function showApp() {
   // an associate whose seat isn't paid can look around; one with no firm yet waits to be added
   $('#viewOnly').classList.toggle('hidden', !(me.role === 'team' && !me.head && me.seat === 'pending'));
   $('#viewOnly').textContent = me.firm ? "View only — your firm's Zoit plan isn't active yet. You can look around; editing opens once your Team Head activates it."
-    : `You're not in a firm yet. Ask your Team Head to add ${me.email} in their Team panel — you'll see your firm's matters here once they do.`;
+    : `You're not in a firm yet. Ask your Team Head to add ${me.email} in their Team panel — you'll see your firm's cases here once they do.`;
   if (me.role === 'team' && me.head && me.seat === 'pending') { showEmpty(); return openPlans(); } // seat not paid yet: Activate Zoit (plans.js)
   await loadDrafts();
+  // lawyers start on Home (Clients) — no case opens first unless the address asks for one of its sheets
+  if (me.role === 'team' && !LANES.includes(location.hash.slice(1))) { state.cur = null; $('#workspace').classList.add('hidden'); $('#emptyState').classList.add('hidden'); return; }
   const pick = state.drafts.find((d) => d.id === Number(lsGet('lex_last'))) || state.drafts[0];
   if (pick) { await openMatter(pick.id); route(); } else showEmpty();
 }
@@ -216,7 +218,7 @@ function renderMatters() {
     </div>` : `
     <div class="matter ${(state.cur?.draft.matterId ?? state.cur?.draft.id) === d.id ? 'on' : ''}" data-id="${d.id}" role="button" tabindex="0">
       <b>${esc(d.title)}</b><small>${esc(d.matter_no)} · ${esc(statusLabel(d.status))}${d.matter_date ? ` · ${fmtMatterDate(d.matter_date)}` : ''}</small>
-      ${isHead() ? `<span class="m-trash" data-del="${d.id}" role="button" title="Delete this matter"><svg viewBox="0 0 16 16"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M7 7v4M9 7v4"/></svg></span>` : ''}
+      ${isHead() ? `<span class="m-trash" data-del="${d.id}" role="button" title="Delete this case"><svg viewBox="0 0 16 16"><path d="M3 4.5h10M6.5 4.5V3h3v1.5M4.5 4.5l.6 8.5h5.8l.6-8.5M7 7v4M9 7v4"/></svg></span>` : ''}
     </div>`).join('') || '<p class="rail-label">None yet</p>';
 }
 async function deleteMatter(id) {
@@ -304,7 +306,7 @@ nf.addEventListener('submit', async (e) => {
     closeNewForm();
     await loadDrafts();
     await openMatter(draft.id);
-    ledger(`Matter ${draft.matter_no} opened${body.newClient ? ` for new client ${body.newClient.name}` : ''}.`);
+    ledger(`Case ${draft.matter_no} opened${body.newClient ? ` for new client ${body.newClient.name}` : ''}.`);
   } catch (err) { $('#nfError').textContent = err.message; }
   finally { submit.disabled = false; submit.textContent = 'Open draft'; }
 });
@@ -384,7 +386,7 @@ $('#matterTitle').addEventListener('blur', async (e) => {
   if (!state.cur || state.me.role !== 'team') return;
   const t = e.target.textContent.trim();
   if (!t || t === state.cur.draft.title) { e.target.textContent = state.cur.draft.title; return; }
-  try { await api('PATCH', `/api/drafts/${state.cur.draft.id}`, { title: t }); state.cur.draft.title = t; await loadDrafts(); ledger('Matter renamed.'); }
+  try { await api('PATCH', `/api/drafts/${state.cur.draft.id}`, { title: t }); state.cur.draft.title = t; await loadDrafts(); ledger('Case renamed.'); }
   catch (err) { ledger(err.message); }
 });
 $('#stepper').addEventListener('click', async (e) => {
@@ -1021,7 +1023,7 @@ function openStream(draftId) {
     if (d.by !== state.me.name) {
       const msg = { request: canUploadMe() ? `${d.by} sent a request for your approval.` : `${d.by} sent a request to the Team Head.`,
         approved: `${d.by} approved a request.`, declined: `${d.by} declined a request.`, withdrawn: `${d.by} withdrew a request.` }[d.kind];
-      ledger(msg || `${d.by} updated the matter.`);
+      ledger(msg || `${d.by} updated the case.`);
     }
     refreshSoon();
     loadDrafts();
@@ -1034,7 +1036,7 @@ function openStream(draftId) {
     }
     await loadDrafts();
     state.drafts[0] ? openMatter(state.drafts[0].id) : showEmpty();
-    ledger(`${d.by} closed that matter.`);
+    ledger(`${d.by} closed that case.`);
   });
 }
 
@@ -1127,7 +1129,7 @@ $('#matterDate').addEventListener('change', async (e) => {
     if (d) d.matter_date = state.cur.draft.matter_date;
     renderDesk();
     renderMatters();
-    ledger(e.target.value ? `Matter date set to ${fmtMatterDate(e.target.value)}.` : 'Matter date cleared.');
+    ledger(e.target.value ? `Case date set to ${fmtMatterDate(e.target.value)}.` : 'Case date cleared.');
   } catch (err) { ledger(err.message); }
 });
 // clicking anywhere on the date opens the date picker
@@ -1137,7 +1139,7 @@ $('.mdate').addEventListener('click', (e) => {
   try { input.showPicker(); } catch { input.focus(); }
 });
 
-// Esc backs out of the "Delete this matter?" question, wherever the focus is
+// Esc backs out of the "Delete this case?" question, wherever the focus is
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && state.confirmDel) { e.preventDefault(); state.confirmDel = null; renderMatters(); }
 });

@@ -135,13 +135,13 @@ $('#shareForm').addEventListener('submit', async (e) => {
   try {
     const r = await api('POST', `/api/drafts/${state.cur.draft.id}/share`, { email: f.email.value, name: f.name.value });
     box.classList.remove('hidden');
-    if (r.team) box.innerHTML = `<b>${esc(f.email.value)}</b> is on the legal team — they'll see this matter when they sign in.`;
+    if (r.team) box.innerHTML = `<b>${esc(f.email.value)}</b> is on the legal team — they'll see this case when they sign in.`;
     else {
       box.innerHTML = `${r.emailed ? `Emailed a private link to <b>${esc(f.email.value)}</b>.`
         : `Email isn't set up yet, so nothing was sent (a copy is in the <b>outbox</b> folder). Copy the link and send it to <b>${esc(f.email.value)}</b> yourself.`}
         <div class="row"><input readonly value="${esc(r.link)}" /><button type="button" data-copy>Copy</button></div>`;
     }
-    confirmDone(r.team ? 'Shared with your colleague' : 'Matter shared');
+    confirmDone(r.team ? 'Shared with your colleague' : 'Case shared');
     e.target.reset();
     renderShareList();
   } catch (err) {
@@ -284,7 +284,7 @@ $('#shareCopy').addEventListener('click', async () => {
     const email = f.email.value.trim();
     const r = await copyLinkFor(email, f.name.value);
     box.classList.remove('hidden');
-    box.innerHTML = r.team ? `<b>${esc(email)}</b> is on the legal team — they'll see this matter when they sign in.`
+    box.innerHTML = r.team ? `<b>${esc(email)}</b> is on the legal team — they'll see this case when they sign in.`
       : `${r.copied ? 'Link copied' : 'Link ready'} — paste it to <b>${esc(email)}</b> (WhatsApp, email, anywhere). No email was sent.
         <div class="row"><input readonly value="${esc(r.link)}" /><button type="button" data-copy>Copy</button></div>`;
     confirmDone(r.team ? 'Shared with your colleague' : 'Link copied');
@@ -358,7 +358,7 @@ editPanel.addEventListener('submit', async (e) => {
     closeEdit();
     await loadDrafts();
     await refresh();
-    confirmDone('Matter details saved');
+    confirmDone('Case details saved');
   } catch (err) { $('#epError').textContent = err.message; }
 });
 // delete: first ask, then do it

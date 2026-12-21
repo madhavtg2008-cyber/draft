@@ -9,11 +9,11 @@ const isTeam = () => state.me?.role === 'team';
 function tourSteps() {
   const s = [
     { title: () => `Welcome to Zoit, ${first()}.`, body: 'A one-minute walk around your new drafting room. Press <kbd>→</kbd> or click Next — <kbd>Esc</kbd> skips.', hello: true },
-    { el: '#matterList', title: isTeam() ? 'Your matters' : 'Your matters',
+    { el: '#matterList', title: isTeam() ? 'Your cases' : 'Your cases',
       body: isTeam() ? 'Every case lives here. Each one is private — only your firm, its client and the people you share it with can open it.'
         : 'Everything your lawyer has shared with you. Nobody else can see these.' },
   ];
-  if (isTeam()) s.push({ el: '#newToggle', title: 'Open a matter', body: 'Name it, invite the client, start blank or from a template — or drop in a Word or PDF file and it keeps its pages.' });
+  if (isTeam()) s.push({ el: '#newToggle', title: 'Open a case', body: 'Name it, invite the client, start blank or from a template — or drop in a Word or PDF file and it keeps its pages.' });
   s.push(
     { el: '[data-lane="client"]', title: 'I · Client Draft', body: isTeam() ? 'Your client edits here. Everyone writes in their own colour, so you always know who changed what.' : 'Your sheet. Make changes right on the page — they show in your colour and your lawyer confirms them.' },
     { el: '[data-lane="final"]', title: 'II · Clean Draft', body: isTeam() ? 'The final document. No one types in it — it is only ever uploaded from the Team Draft.' : 'The final version from your lawyer. Save it as Word or PDF any time.' },
@@ -21,7 +21,7 @@ function tourSteps() {
   if (isTeam()) {
     s.push(
       { el: '[data-lane="team"]', title: 'III · Team Draft', body: 'Lawyers only — clients never see it. Hold a button to send it to the clean draft, or back to the client.' },
-      { el: '#shareBtn', title: 'Share the matter', body: 'The client gets a private link — and has to type their full name to get in.' },
+      { el: '#shareBtn', title: 'Share the case', body: 'The client gets a private link — and has to type their full name to get in.' },
       { el: '#teamBtn', title: 'Your team', body: isHead() ? 'Add lawyers by email and choose who may upload or confirm changes.' : 'See who is on your firm’s team.' },
     );
   }
