@@ -248,7 +248,7 @@ function fillProfile() {
   $('#pmAdmin').classList.toggle('hidden', !me.owner); // only the site owner
   if (me.firm) {
     $('#pmFirm').textContent = me.firm.name;
-    $('#pmPlanName').textContent = `${me.firm.planName} · ₹${me.firm.total.toLocaleString('en-IN')}/${me.firm.cycle} ›`;
+    $('#pmPlanName').textContent = `${me.firm.planName} · ${me.firm.cycle === 'year' ? 'Yearly' : 'Monthly'} ›`;
   }
 }
 new MutationObserver(fillProfile).observe($('#app'), { attributes: true, attributeFilter: ['class'] });

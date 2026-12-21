@@ -107,8 +107,14 @@ $('#plList').addEventListener('click', async (e) => {
   if (e.target.closest('#plSignOut')) return $('#logoutBtn').click();
   const opt = e.target.closest('[data-plan]');
   if (opt && !opt.classList.contains('on')) {
-    try { await api('POST', '/api/billing/plan', { plan: opt.dataset.plan }); await loadBilling(); renderPlans(); fillProfile(); }
-    catch (err) { $('#plMsg').textContent = err.message; }
+    // switch on screen straight away, save in the background (and switch back if the save fails)
+    const before = { ...billing.firm }, p = billing.plans.find((x) => x.id === opt.dataset.plan);
+    const paid = before.price ? before.total / before.price : 0;
+    billing.firm = { ...before, plan: p.id, planName: p.name, cycle: p.cycle, price: p.price, total: paid * p.price };
+    if (state.me?.firm) state.me.firm = { ...state.me.firm, ...billing.firm };
+    renderPlans(); fillProfile();
+    try { state.me = (await api('POST', '/api/billing/plan', { plan: p.id })).user; }
+    catch (err) { billing.firm = before; if (state.me?.firm) state.me.firm = { ...state.me.firm, ...before }; renderPlans(); fillProfile(); $('#plMsg').textContent = err.message; }
     return;
   }
   const pay = e.target.closest('[data-pay]');
