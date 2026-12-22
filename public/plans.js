@@ -48,7 +48,7 @@ $('#chooseBack').addEventListener('click', endChoose);
 // New accounts get a 14-day free trial; "Upgrade" buys the plan (monthly or yearly) for yourself.
 // After the trial, Zoit still opens and shows everything, but editing waits for an upgrade.
 const planPanel = $('#planPanel');
-let billing = null;
+let billing = null, planSaving = null;
 const rupees = (n) => `₹${Number(n).toLocaleString('en-IN')}`;
 const fmtDay = (t) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 const daysLeft = (t) => Math.max(0, Math.ceil((t - Date.now()) / 86400000));
@@ -58,6 +58,7 @@ async function loadBilling() {
 }
 function renderPlans() {
   if (!billing) return;
+  if ($('#plPhone')) billing.phone = $('#plPhone').value; // keep a number being typed when the panel redraws
   const st = billing.state, plan = billing.plans.find((x) => x.id === billing.plan) || billing.plans[0];
   const cycleWord = (c) => (c === 'year' ? 'yearly' : 'monthly');
   const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
@@ -128,7 +129,9 @@ function renderPlans() {
     <div class="pl-label">Billing cycle <small>applies to your next payment</small></div>
     <div class="pl-opts">${billing.plans.map(card).join('')}</div>
     ${billing.owner ? '<p class="pl-after">As the owner you never need to pay. To see what customers see, sign in with another lawyer account.</p>'
-      : `<button type="button" class="pl-upgrade" data-upgrade>${label}</button>
+      : `${billing.razorpayKey ? `<label class="pl-phone"><span>Mobile number for payment receipts</span>
+        <input id="plPhone" type="tel" inputmode="numeric" autocomplete="tel-national" maxlength="14" placeholder="10-digit mobile number" value="${esc(billing.phone || '')}" /></label>` : ''}
+    <button type="button" class="pl-upgrade" data-upgrade>${label}</button>
     <p class="pl-after">${after}</p>`}
     <div class="pl-label">Payment history</div>
     <ul class="pl-hist">${rows}</ul>
@@ -156,12 +159,24 @@ $('#plList').addEventListener('click', async (e) => {
     const before = billing.plan;
     billing.plan = opt.dataset.plan;
     renderPlans();
-    try { state.me = (await api('POST', '/api/billing/plan', { plan: billing.plan })).user; fillProfile(); }
+    planSaving = api('POST', '/api/billing/plan', { plan: billing.plan });
+    try { state.me = (await planSaving).user; fillProfile(); }
     catch (err) { billing.plan = before; renderPlans(); $('#plMsg').textContent = err.message; }
+    finally { planSaving = null; }
     return;
   }
   const up = e.target.closest('[data-upgrade]');
-  if (up) await payForSeats([state.me.id], up);
+  if (up) {
+    // Razorpay asks for a mobile number unless it's given: ask for it here once, then it's remembered
+    const phoneIn = $('#plPhone');
+    if (phoneIn && billing?.razorpayKey) {
+      const digits = phoneIn.value.replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, '');
+      if (!/^[6-9]\d{9}$/.test(digits)) { $('#plMsg').textContent = 'Enter your 10-digit mobile number to pay.'; phoneIn.focus(); return; }
+      billing.phone = digits;
+    }
+    if (planSaving) { try { await planSaving; } catch { return; } } // a plan switch still saving: wait for it
+    await payForSeats([state.me.id], up);
+  }
 });
 // pay for your plan (also used from the Team panel)
 async function payForSeats(ids, btn) {
@@ -182,10 +197,12 @@ async function payForSeats(ids, btn) {
     if (!billing?.razorpayKey) { busy(true, 'Paying…'); return await done(await api('POST', '/api/billing/pay', { ids })); }
     busy(true, 'Opening checkout…');
     await loadCheckout();
-    const order = await api('POST', '/api/billing/order', { ids }); // the price is worked out on the server
+    const order = await api('POST', '/api/billing/order', { ids, plan: billing?.plan, phone: billing?.phone }); // the price is worked out on the server
     const rzp = new window.Razorpay({
       key: order.key, order_id: order.order_id, amount: order.amount, currency: order.currency,
       name: 'Zoit', description: order.description, prefill: order.prefill, theme: { color: '#121212' },
+      // with the mobile number and email already filled in, Razorpay can go straight to the payment options
+      readonly: { email: true, contact: !!order.prefill?.contact },
       handler: async (resp) => { // Razorpay says it's paid: the server checks its signature before anything changes
         busy(true, 'Confirming…');
         try { await done(await api('POST', '/api/billing/verify', resp)); }
@@ -226,4 +243,4 @@ function applyPlanUI() {
 }
 $('#upgradeBtn').addEventListener('click', openPlans);
 setInterval(applyPlanUI, 1500);
-$('#viewOnly').addEventListener('click', () => { if ($('#viewOnly').classList.contains('clickable')) openPlans(); });
+$('#viewOnly').addEventListener('click', (e) => { if (!e.target.closest('.vo-close') && $('#viewOnly').classList.contains('clickable')) openPlans(); });

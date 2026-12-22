@@ -183,16 +183,29 @@ async function showApp() {
   $('#matterTitle').contentEditable = me.role === 'team' ? 'plaintext-only' : 'false';
   // after the free trial: look around, upgrade to edit; a lawyer with no firm yet waits to be added
   const noFirm = me.role === 'team' && !me.firm, over = me.role === 'team' && me.seat === 'expired';
-  $('#viewOnly').classList.toggle('hidden', !(noFirm || over));
-  $('#viewOnly').classList.toggle('clickable', over);
-  $('#viewOnly').textContent = over ? 'Your free trial has ended — everything is still here. Tap to upgrade and keep editing.'
+  const vo = $('#viewOnly');
+  clearTimeout(vo._hideTimer);
+  vo.classList.remove('fading');
+  vo.classList.toggle('hidden', !(noFirm || over));
+  vo.classList.toggle('clickable', over);
+  const voText = over ? 'Your free trial has ended — everything is still here. Tap to upgrade and keep editing.'
     : `You're not in a firm yet. Ask your Team Head to add ${me.email} in their Team panel — you'll see your firm's cases here once they do.`;
+  vo.innerHTML = `<span>${esc(voText)}</span><button type="button" class="vo-close" aria-label="Close" title="Close">✕</button>`;
+  // "not in a firm yet" is only a heads-up: it fades out by itself after 8 seconds (✕ closes it sooner)
+  if (noFirm && !over) vo._hideTimer = setTimeout(() => hideViewOnly(), 8000);
   // lawyers start on Home — no case opens first unless the address asks for one of its sheets
   if (me.role === 'team' && !LANES.includes(location.hash.slice(1))) { state.cur = null; $('#workspace').classList.add('hidden'); $('#emptyState').classList.add('hidden'); loadDrafts().catch(() => {}); return; }
   await loadDrafts();
   const pick = state.drafts.find((d) => d.id === Number(lsGet('lex_last'))) || state.drafts[0];
   if (pick) { await openMatter(pick.id); route(); } else showEmpty();
 }
+function hideViewOnly() {
+  const vo = $('#viewOnly');
+  clearTimeout(vo._hideTimer);
+  vo.classList.add('fading');
+  setTimeout(() => { vo.classList.add('hidden'); vo.classList.remove('fading'); }, 300);
+}
+$('#viewOnly').addEventListener('click', (e) => { if (e.target.closest('.vo-close')) hideViewOnly(); });
 function showEmpty() {
   state.cur = null;
   closeStream();

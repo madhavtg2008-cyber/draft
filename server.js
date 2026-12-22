@@ -171,7 +171,8 @@ for (const sql of [
   'ALTER TABLE drafts ADD COLUMN parent_id INTEGER',                       // a further document inside a matter (null = the matter itself)
   'ALTER TABLE drafts ADD COLUMN folder TEXT',                             // the folder a document sits in, within its matter
   'ALTER TABLE drafts ADD COLUMN folders TEXT',                            // a matter's folders, kept even while empty (JSON list)
-  'ALTER TABLE drafts ADD COLUMN doc_name TEXT',                           // the document's own name (the matter's first one: "Main draft")
+  'ALTER TABLE drafts ADD COLUMN doc_name TEXT',
+  'ALTER TABLE users ADD COLUMN phone TEXT',                               // mobile number for Razorpay, so checkout can skip its contact screen                           // the document's own name (the matter's first one: "Main draft")
 ]) { try { db.exec(sql); } catch { /* already there */ } }
 // Each law firm is its own private workspace with its own Team Head, team, matters and plan.
 db.exec(`CREATE TABLE IF NOT EXISTS firms (
@@ -1978,7 +1979,7 @@ app.get('/api/billing', auth, teamOnly, (req, res) => {
   const history = db.prepare("SELECT plan, amount, currency, payment_id, paid_at FROM payments WHERE user_id = ? AND status = 'paid' ORDER BY paid_at DESC LIMIT 24").all(u.id)
     .map((p) => ({ plan: p.plan, cycle: (PLANS[p.plan] || PLANS.monthly).cycle, amount: p.amount / 100, currency: p.currency, ref: p.payment_id ? String(p.payment_id).slice(-8) : null, paidAt: p.paid_at }));
   res.json({ plans: Object.values(PLANS), currency: CURRENCY, plan: userPlan(u).id, state: seatState(u), trialUntil: u.trial_until || null, paidUntil: u.seat_until || null,
-    owner: isOwner(u), history,
+    owner: isOwner(u), history, phone: u.phone || '',
     payments: PAYMENTS_READY || DEMO, razorpayKey: PAYMENTS_READY ? RZP_ID : null }); // the key id is public; the secret never leaves the server
 });
 app.post('/api/billing/plan', auth, teamOnly, (req, res) => {
@@ -2000,7 +2001,14 @@ app.post('/api/billing/pay', auth, teamOnly, (req, res) => {
 app.post('/api/billing/order', auth, teamOnly, async (req, res) => {
   if (!PAYMENTS_READY) return res.status(501).json({ error: 'Online payment is not set up yet', manual: true });
   const seats = [{ id: req.user.id }]; // each lawyer pays for their own plan
-  const plan = userPlan(req.user);
+  // the plan picked on the page goes with the order, so a yearly pick is charged as yearly even if the
+  // separate "save my plan" request hasn't landed yet; only its id is taken — the price comes from PLANS here
+  const plan = PLANS[req.body?.plan] || userPlan(req.user);
+  if (plan.id !== req.user.plan) db.prepare('UPDATE users SET plan = ? WHERE id = ?').run(plan.id, req.user.id);
+  // a 10-digit Indian mobile number, kept so Razorpay can skip asking for contact details next time
+  const phone = String(req.body?.phone || req.user.phone || '').replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, '');
+  if (phone && !/^[6-9]\d{9}$/.test(phone)) return res.status(400).json({ error: 'Enter a 10-digit mobile number' });
+  if (phone && phone !== req.user.phone) db.prepare('UPDATE users SET phone = ? WHERE id = ?').run(phone, req.user.id);
   const amount = plan.price * seats.length * 100; // paise
   if (amount < 100) return res.status(400).json({ error: 'The amount is too small to charge' });
   try {
@@ -2012,7 +2020,7 @@ app.post('/api/billing/order', auth, teamOnly, async (req, res) => {
       .run(req.user.firm_id || 0, req.user.id, order.id, order.amount, order.currency, plan.id, JSON.stringify(seats.map((x) => x.id)), now());
     res.json({ order_id: order.id, amount: order.amount, currency: order.currency, key: RZP_ID,
       description: `Zoit ${plan.name} · ${plan.cycle === 'year' ? 'yearly' : 'monthly'}`,
-      prefill: { name: req.user.name, email: req.user.email } });
+      prefill: { name: req.user.name, email: req.user.email, contact: phone ? `+91${phone}` : undefined }, plan: plan.id });
   } catch (err) {
     console.warn('razorpay order:', err.message);
     if (err.status === 401) return res.status(401).json({ error: 'Payments are misconfigured (Razorpay rejected the keys) — please tell Zoit' });
