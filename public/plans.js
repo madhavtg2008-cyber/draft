@@ -59,23 +59,79 @@ async function loadBilling() {
 function renderPlans() {
   if (!billing) return;
   const st = billing.state, plan = billing.plans.find((x) => x.id === billing.plan) || billing.plans[0];
+  const cycleWord = (c) => (c === 'year' ? 'yearly' : 'monthly');
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const paid = billing.paidUntil, trialEnd = billing.trialUntil;
+  const usedPaid = st === 'active' && !billing.owner && paid;        // a paid period with an end date
+  const ended = st === 'expired' && paid && paid <= Date.now();       // paid before, and it ran out
   $('#plFirm').textContent = state.me?.name || '';
   $('#plTitle').textContent = 'Your plan';
-  $('#plUsage').innerHTML = st === 'active'
-    ? `<div><b>${plan.name}</b> · ${plan.cycle === 'year' ? 'yearly' : 'monthly'}</div><div>${billing.paidUntil ? `Paid until <b>${fmtDay(billing.paidUntil)}</b>` : 'Active'}</div>`
-    : st === 'trial'
-      ? `<div><b>Free trial</b></div><div><b>${daysLeft(billing.trialUntil)}</b> day${daysLeft(billing.trialUntil) === 1 ? '' : 's'} left · ends ${fmtDay(billing.trialUntil)}</div>`
-      : '<div><b>Your free trial has ended</b></div><div>Upgrade to keep editing — everything is still here.</div>';
+
+  // ----- the current plan: status, price, when it ends, how much is left -----
+  let badge, facts, bar = null, note;
+  if (billing.owner) {
+    badge = 'Owner';
+    facts = [['Status', 'Active'], ['Expires', 'Never']];
+    note = 'You run Zoit, so your own account never needs paying for.';
+  } else if (st === 'active' && !paid) {
+    badge = 'Active';
+    facts = [['Status', 'Active'], ['Expires', 'No end date']];
+    note = 'Your account was set up before plans began, so it has no end date.';
+  } else if (st === 'active') {
+    const left = daysLeft(paid), total = plan.days || 30;
+    badge = left <= 5 ? 'Ends soon' : 'Active';
+    facts = [['Paid until', fmtDay(paid)], ['Days left', String(left)]];
+    bar = Math.min(1, left / total);
+    note = `Zoit doesn’t charge you automatically. Pay again before ${fmtDay(paid)} to keep editing without a break.`;
+  } else if (st === 'trial') {
+    const left = daysLeft(trialEnd);
+    badge = 'Free trial';
+    facts = [['Trial ends', fmtDay(trialEnd)], ['Days left', String(left)]];
+    bar = Math.min(1, left / 14);
+    note = 'Everything works during your trial. Pay any time to keep editing after it ends.';
+  } else {
+    badge = 'Expired';
+    facts = ended ? [['Plan ended', fmtDay(paid)], ['Status', 'View only']] : [['Trial ended', trialEnd ? fmtDay(trialEnd) : '—'], ['Status', 'View only']];
+    note = 'Everything is still here. Pay to keep editing.';
+  }
+  const priceLine = billing.owner ? 'Free' : `${rupees(plan.price)}<small> / ${plan.cycle}</small>`;
+  $('#plUsage').innerHTML = `<div class="pl-sum">
+      <div class="pl-sum-top"><span class="pl-sum-name">${billing.owner ? 'Owner account' : `${plan.name} <small>${cycleWord(plan.cycle)}</small>`}</span>
+        <span class="pl-badge${st === 'expired' ? ' off' : ''}">${badge}</span></div>
+      <div class="pl-sum-price">${priceLine}</div>
+      <dl class="pl-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl>
+      ${bar === null ? '' : `<div class="pl-bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="${Math.round(bar * 100)}"><i style="width:${(bar * 100).toFixed(1)}%"></i></div>`}
+      <p class="pl-note">${note}</p>
+    </div>`;
+
+  // ----- change the billing cycle, and pay -----
   const card = (x) => `<button class="pl-opt${x.id === plan.id ? ' on' : ''}" data-plan="${x.id}">
-      <span class="pl-opt-name">${x.name} <small>${x.cycle === 'year' ? 'yearly' : 'monthly'}</small></span>
+      <span class="pl-opt-name">${x.name} <small>${cycleWord(x.cycle)}</small></span>
       <span class="pl-opt-price">${rupees(x.price)}<small> / ${x.cycle}</small></span>
       ${x.cycle === 'year' ? `<span class="pl-save">${rupees(x.price / 12 | 0)} a month</span>` : ''}
     </button>`;
-  const label = st === 'active' ? `Add another ${plan.cycle} — ${rupees(plan.price)}` : `Upgrade — pay ${rupees(plan.price)}`;
+  // what paying now does: a new period starts at today, or at the end of the one already paid for
+  const from = usedPaid && paid > Date.now() ? paid : Date.now();
+  const nextEnd = from + (plan.days || 30) * 86400000;
+  const label = st === 'active' ? `Add another ${plan.cycle} — ${rupees(plan.price)}` : `Pay ${rupees(plan.price)} — start your plan`;
+  const after = st === 'active'
+    ? `Your plan will then run until <b>${fmtDay(nextEnd)}</b>.`
+    : `Your plan starts today and runs until <b>${fmtDay(nextEnd)}</b>.${st === 'trial' ? ' Any trial days left are not added on.' : ''}`;
+
+  // ----- payment history -----
+  const hist = billing.history || [];
+  const rows = hist.length
+    ? hist.map((h) => `<li><div><b>${fmtDay(h.paidAt)}</b><small>Standard ${cycleWord(h.cycle)}${h.ref ? ` · ref …${esc(h.ref)}` : ''}</small></div><span>${rupees(h.amount)}<em>Paid</em></span></li>`).join('')
+    : '<li class="pl-none">No payments yet.</li>';
+
   $('#plList').innerHTML = `
-    <div class="pl-label">Choose your plan</div>
+    <div class="pl-label">Billing cycle <small>applies to your next payment</small></div>
     <div class="pl-opts">${billing.plans.map(card).join('')}</div>
-    <button type="button" class="pl-upgrade" data-upgrade>${label}</button>
+    ${billing.owner ? '<p class="pl-after">As the owner you never need to pay. To see what customers see, sign in with another lawyer account.</p>'
+      : `<button type="button" class="pl-upgrade" data-upgrade>${label}</button>
+    <p class="pl-after">${after}</p>`}
+    <div class="pl-label">Payment history</div>
+    <ul class="pl-hist">${rows}</ul>
     <p class="pl-perks">Your own plan — every lawyer pays for themselves. Clients always use Zoit free.</p>`;
 }
 async function openPlans() {

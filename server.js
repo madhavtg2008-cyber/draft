@@ -1974,7 +1974,11 @@ async function razorpay(method, apiPath, body) {
 app.get('/api/plans', (req, res) => res.json({ plans: Object.values(PLANS), currency: CURRENCY }));
 app.get('/api/billing', auth, teamOnly, (req, res) => {
   const u = req.user;
+  // payment history for the plan page: only payments that went through, newest first
+  const history = db.prepare("SELECT plan, amount, currency, payment_id, paid_at FROM payments WHERE user_id = ? AND status = 'paid' ORDER BY paid_at DESC LIMIT 24").all(u.id)
+    .map((p) => ({ plan: p.plan, cycle: (PLANS[p.plan] || PLANS.monthly).cycle, amount: p.amount / 100, currency: p.currency, ref: p.payment_id ? String(p.payment_id).slice(-8) : null, paidAt: p.paid_at }));
   res.json({ plans: Object.values(PLANS), currency: CURRENCY, plan: userPlan(u).id, state: seatState(u), trialUntil: u.trial_until || null, paidUntil: u.seat_until || null,
+    owner: isOwner(u), history,
     payments: PAYMENTS_READY || DEMO, razorpayKey: PAYMENTS_READY ? RZP_ID : null }); // the key id is public; the secret never leaves the server
 });
 app.post('/api/billing/plan', auth, teamOnly, (req, res) => {
