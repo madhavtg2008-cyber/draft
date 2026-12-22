@@ -115,6 +115,7 @@ function diffHtml(a, b) {
 // ---------- boot & sign in ----------
 window.addEventListener('load', async () => {
   if (location.pathname.startsWith('/join/')) return showJoin(location.pathname.slice(6)); // a shared link (share.js)
+  if (location.pathname.startsWith('/setup/')) return showSetup(location.pathname.slice(7)); // a personal set-up link (share.js)
   try { state.me = (await api('GET', '/api/me')).user; await showApp(); }
   catch { showAuth(); }
 });
@@ -157,7 +158,11 @@ $$('.auth-tab').forEach((t) => t.addEventListener('click', () => {
   $('#authError').textContent = '';
 }));
 async function enter(url, form) {
-  try { state.me = (await api('POST', url, Object.fromEntries(new FormData(form)))).user; clearTimeout(typeTimer); await showApp(); }
+  try {
+    const r = await api('POST', url, Object.fromEntries(new FormData(form)));
+    if (r.emailed) { $('#authError').textContent = r.message; return; } // invited account: finish from the email link
+    state.me = r.user; clearTimeout(typeTimer); await showApp();
+  }
   catch (err) { $('#authError').textContent = err.message; }
 }
 $('#loginForm').addEventListener('submit', (e) => { e.preventDefault(); enter('/api/auth/login', e.target); });

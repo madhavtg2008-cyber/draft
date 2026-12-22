@@ -155,6 +155,8 @@ try { db.exec('ALTER TABLE drafts ADD COLUMN matter_date TEXT'); } catch { /* al
 for (const sql of [
   'ALTER TABLE share_links ADD COLUMN name TEXT',                          // the client name the link expects
   'ALTER TABLE share_links ADD COLUMN attempts INTEGER DEFAULT 0',         // wrong-name tries
+  'ALTER TABLE share_links ADD COLUMN emailed INTEGER NOT NULL DEFAULT 0', // sent to the person's inbox (not a copied link)
+  'ALTER TABLE users ADD COLUMN sess_gen INTEGER NOT NULL DEFAULT 0',      // bumped to sign someone out everywhere
   'ALTER TABLE users ADD COLUMN perm_upload INTEGER NOT NULL DEFAULT 0',   // associate may upload to the clean draft
   'ALTER TABLE users ADD COLUMN perm_confirm INTEGER NOT NULL DEFAULT 0',  // associate may confirm/reject changes
   'ALTER TABLE users ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0',      // removed from the team
@@ -259,8 +261,8 @@ function sendInvite(uid, origin) {
     const head = db.prepare('SELECT name FROM users WHERE firm_id = ? AND head = 1').get(u.firm_id);
     sendMail({
       to: u.email, subject: 'You have been added to Zoit',
-      heading: 'Welcome to the team', lines: [`Dear ${u.name},`, `${head?.name || 'Your Team Head'} has added you to ${getFirm(u.firm_id)?.name || 'the firm'} on Zoit.`, u.pass_hash ? 'Sign in to Zoit and start drafting with your team.' : 'Open Zoit and sign in with this email address — choose "Set up account" if you have not made one yet, or just continue with Google.'],
-      button: 'Set up my account', url: origin || process.env.PUBLIC_URL || 'https://zoit.in',
+      heading: 'Welcome to the team', lines: [`Dear ${u.name},`, `${head?.name || 'Your Team Head'} has added you to ${getFirm(u.firm_id)?.name || 'the firm'} on Zoit.`, u.pass_hash ? 'Sign in to Zoit and start drafting with your team.' : 'Use the button below to choose your password (the link is personal to you), or just continue with Google on Zoit.'],
+      button: u.pass_hash ? 'Open Zoit' : 'Set up my account', url: u.pass_hash ? (origin || process.env.PUBLIC_URL || 'https://zoit.in') : makeAccountLink(u.id, null, origin),
     });
     db.prepare('UPDATE users SET invite_sent = 1 WHERE id = ?').run(uid);
   }
@@ -887,12 +889,15 @@ const sign = (data) => crypto.createHmac('sha256', SESSION_SECRET).update(data).
 function userFromToken(token) {
   if (!token) return null;
   if (SESSION_SECRET && token.startsWith('s.')) {
-    const [, uid, exp, sig] = token.split('.');
-    const expected = sign(`${uid}.${exp}`);
+    const parts = token.split('.');
+    const [, uid, exp] = parts;
+    const gen = parts.length === 5 ? parts[3] : '0'; // older cookies (before generations) count as generation 0
+    const sig = parts[parts.length - 1];
+    const expected = sign(parts.length === 5 ? `${uid}.${exp}.${gen}` : `${uid}.${exp}`);
     if (!sig || sig.length !== expected.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
     if (Number(exp) < Date.now()) return null;
     const u = getUser(Number(uid));
-    return u && !u.disabled ? u : null;
+    return u && !u.disabled && String(u.sess_gen || 0) === gen ? u : null;
   }
   return db.prepare('SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND u.disabled = 0').get(token) || null;
 }
@@ -938,7 +943,8 @@ function startSession(res, userId) {
   let token;
   if (SESSION_SECRET) {
     const exp = Date.now() + SESSION_DAYS * 86400000;
-    token = `s.${userId}.${exp}.${sign(`${userId}.${exp}`)}`;
+    const gen = getUser(userId)?.sess_gen || 0;
+    token = `s.${userId}.${exp}.${gen}.${sign(`${userId}.${exp}.${gen}`)}`;
   } else {
     token = crypto.randomBytes(32).toString('hex');
     db.prepare('INSERT INTO sessions (token, user_id, created_at) VALUES (?,?,?)').run(token, userId, now());
@@ -971,11 +977,10 @@ app.post('/api/auth/register', (req, res) => {
   if (!name || !email || !password || password.length < 6) return res.status(400).json({ error: 'Name, email and a 6+ character password are required' });
   const em = String(email).toLowerCase().trim();
   const existing = db.prepare('SELECT * FROM users WHERE email = ?').get(em);
-  if (existing && !existing.pass_hash) { // added by a firm (a client, or a lawyer its Team Head added): claim it and join
-    // a client the firm added with a new matter: claim the account by setting a password
-    db.prepare('UPDATE users SET pass_hash = ?, title = COALESCE(title, ?) WHERE id = ?').run(hashPassword(password), company || null, existing.id);
-    startSession(res, existing.id);
-    return res.json({ user: meUser(getUser(existing.id)) });
+  if (existing && !existing.pass_hash && !existing.disabled) { // added by a firm (a client, or a lawyer its Team Head added)
+    // only whoever reads this inbox may claim it: email a personal set-up link instead of taking the password here
+    sendSetupMail(existing, originOf(req));
+    return res.status(202).json({ emailed: true, message: `This email was added by a law firm. We've sent a link to ${em} — open it to choose your password.` });
   }
   if (existing) return res.status(409).json({ error: 'An account with that email already exists' });
   // Self-registration: a client, or a new law firm (its founder becomes the Team Head).
@@ -1027,7 +1032,13 @@ const folderNameTaken = (firmId, clientId, parentId, name, exceptId = 0) => db.p
   .all(firmId, clientId, parentId, exceptId).some((x) => x.name.toLowerCase() === String(name).toLowerCase());
 // a case moving away from a client: that client no longer sees it (unless they're the new client)
 function changeClient(draftId, oldCid, newCid, byId) {
-  if (oldCid && oldCid !== newCid) { const old = getUser(oldCid); if (old) db.prepare('DELETE FROM matter_access WHERE draft_id = ? AND email = ?').run(draftId, old.email); }
+  if (oldCid && oldCid !== newCid) {
+    const old = getUser(oldCid);
+    if (old) {
+      db.prepare('DELETE FROM matter_access WHERE draft_id = ? AND email = ?').run(draftId, old.email);
+      db.prepare('DELETE FROM share_links WHERE draft_id = ? AND email = ?').run(draftId, old.email); // their old email links stop working
+    }
+  }
   if (newCid && newCid !== oldCid) grantAccess(draftId, getUser(newCid).email, byId);
 }
 const folderOk = (f, user) => f && f.firm_id === user.firm_id;
@@ -1208,7 +1219,8 @@ function pdfTextToHtml(text) {
   return out.join('').replace(/^<h3>(.*?)<\/h3>/, '<h1 style="text-align: center">$1</h1>');
 }
 app.post('/api/convert', auth, express.raw({ type: () => true, limit: '25mb' }), async (req, res) => {
-  const name = decodeURIComponent(req.get('x-filename') || 'document');
+  let name = 'document';
+  try { name = decodeURIComponent(req.get('x-filename') || 'document'); } catch { name = String(req.get('x-filename') || 'document'); }
   const buf = req.body;
   if (!Buffer.isBuffer(buf) || !buf.length) return res.status(400).json({ error: 'The file was empty' });
   const isPdf = buf.subarray(0, 4).toString() === '%PDF';
@@ -1735,13 +1747,41 @@ const LINK_DAYS = 30;
 const hashToken = (t) => crypto.createHash('sha256').update(String(t)).digest('hex');
 const originOf = (req) => process.env.PUBLIC_URL || `${req.protocol}://${req.get('host')}`;
 // `name` = the client's full name as the lawyer gave it; the link only opens for someone who types it
-function makeShareLink(draftId, email, byId, origin, name) {
+function makeShareLink(draftId, email, byId, origin, name, emailed = true) {
   const token = crypto.randomBytes(24).toString('base64url');
   const expected = name || userByEmail(email)?.name || null;
-  db.prepare('INSERT INTO share_links (token_hash, draft_id, email, name, created_by, created_at, expires_at) VALUES (?,?,?,?,?,?,?)')
-    .run(hashToken(token), draftId, String(email).toLowerCase(), expected, byId ?? null, now(), now() + LINK_DAYS * 86400000);
+  db.prepare('INSERT INTO share_links (token_hash, draft_id, email, name, created_by, created_at, expires_at, emailed) VALUES (?,?,?,?,?,?,?,?)')
+    .run(hashToken(token), draftId, String(email).toLowerCase(), expected, byId ?? null, now(), now() + LINK_DAYS * 86400000, emailed ? 1 : 0);
   return `${origin || process.env.PUBLIC_URL || `http://localhost:${PORT}`}/join/${token}`;
 }
+db.exec('CREATE TABLE IF NOT EXISTS account_links (token_hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, firm_id INTEGER, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL)');
+const SETUP_DAYS = 7;
+function makeAccountLink(uid, firmId, origin) {
+  const token = crypto.randomBytes(24).toString('base64url');
+  db.prepare('INSERT INTO account_links (token_hash, user_id, firm_id, created_at, expires_at) VALUES (?,?,?,?,?)')
+    .run(hashToken(token), uid, firmId ?? null, now(), now() + SETUP_DAYS * 86400000);
+  return `${origin || process.env.PUBLIC_URL || `http://localhost:${PORT}`}/setup/${token}`;
+}
+const accountLinkRow = (token) => db.prepare('SELECT * FROM account_links WHERE token_hash = ? AND expires_at > ?').get(hashToken(token), now());
+function sendSetupMail(user, origin, firmId = null) {
+  const firm = firmId ? getFirm(firmId) : null;
+  return sendMail({
+    to: user.email,
+    subject: firm ? `Confirm joining ${firm.name} on Zoit` : 'Finish setting up your Zoit account',
+    heading: firm ? `Join ${firm.name}` : 'Choose your password',
+    lines: [`Dear ${user.name},`, firm ? `${firm.name} wants to add you to its team on Zoit. Open the link below to confirm and choose your password.` : 'Open the link below to choose your password for Zoit.'],
+    button: firm ? 'Confirm and join' : 'Choose my password', url: makeAccountLink(user.id, firmId, origin),
+    footer: `This link is personal to you and works for ${SETUP_DAYS} days. If you didn't ask for it, ignore this email.`,
+  });
+}
+// sign someone out on every device (signed cookies carry the generation; stored sessions are deleted)
+function revokeSessions(uid) {
+  db.prepare('UPDATE users SET sess_gen = COALESCE(sess_gen, 0) + 1 WHERE id = ?').run(uid);
+  db.prepare('DELETE FROM sessions WHERE user_id = ?').run(uid);
+}
+// a client with matters at more than one firm
+const seesOtherFirms = (user, firmId) => !!db.prepare(`SELECT 1 FROM drafts d WHERE (d.client_id = ? OR d.id IN (SELECT draft_id FROM matter_access WHERE email = ?))
+  AND d.firm_id IS NOT ? LIMIT 1`).get(user.id, user.email, firmId ?? null);
 const linkRow = (token) => db.prepare('SELECT * FROM share_links WHERE token_hash = ? AND expires_at > ?').get(hashToken(token), now());
 const userByEmail = (email) => db.prepare('SELECT * FROM users WHERE email = ?').get(String(email).toLowerCase().trim());
 function ensureClient(email, name) {
@@ -1781,7 +1821,7 @@ app.post('/api/drafts/:id/share', auth, teamOnly, loadDraft, toMatter, async (re
   if (!d.client_id && user.role === 'client') db.prepare('UPDATE drafts SET client_id = ? WHERE id = ?').run(user.id, d.id);
   logActivity(d.id, null, `shared the case with ${email}`, req.user.id);
   if (user.role === 'team') return res.json({ team: true, emailed: false }); // colleagues simply sign in
-  const link = makeShareLink(d.id, email, req.user.id, originOf(req), expected);
+  const link = makeShareLink(d.id, email, req.user.id, originOf(req), expected, req.body?.notify !== false);
   if (req.body?.notify === false) { // "Copy link": share without sending an email
     broadcast(d.id, 'draft', { by: req.user.name, kind: 'share' });
     return res.json({ link, emailed: false, copied: true });
@@ -1840,10 +1880,45 @@ app.post('/api/join/:token', (req, res) => {
       ? `That name doesn't match this invitation. Type your full name as your lawyer has it (${left} ${left === 1 ? 'try' : 'tries'} left).`
       : 'That name doesn\'t match this invitation, and the link is now locked. Ask your lawyer for a new one.' });
   }
+  // the lawyer may have removed this person since the link went out
+  if (!db.prepare('SELECT 1 FROM matter_access WHERE draft_id = ? AND email = ?').get(row.draft_id, row.email)) {
+    return res.status(404).json({ error: 'This link is no longer valid. Ask your lawyer for a new one.' });
+  }
+  const known = userByEmail(row.email);
+  // an account with its own password (or a lawyer's) signs in the normal way; the link only opens the case
+  if (known && (known.pass_hash || known.role === 'team')) return res.json({ signIn: true, email: row.email, draftId: row.draft_id });
+  // a copied link can't open a client's account that already has matters at another firm: only the emailed one can
+  const firmId = db.prepare('SELECT firm_id FROM drafts WHERE id = ?').get(row.draft_id)?.firm_id;
+  if (known && !row.emailed && seesOtherFirms(known, firmId)) {
+    return res.status(403).json({ error: 'Please open this case from the email your lawyer sent you, or ask them to email it.' });
+  }
   const user = ensureClient(row.email, expected || name);
-  grantAccess(row.draft_id, row.email, row.created_by);
   startSession(res, user.id);
   res.json({ user: meUser(user), draftId: row.draft_id });
+});
+
+// opening a personal set-up link: choose a password (and, for a lawyer a firm added, join that firm)
+app.get('/api/setup/:token', (req, res) => {
+  const row = accountLinkRow(req.params.token);
+  const u = row && getUser(row.user_id);
+  if (!u || u.disabled) return res.status(404).json({ error: 'This link has expired or is no longer valid. Use "Set up account" again to get a new one.' });
+  res.json({ email: u.email, name: u.name, firm: row.firm_id ? getFirm(row.firm_id)?.name || null : null });
+});
+app.post('/api/setup/:token', (req, res) => {
+  const row = accountLinkRow(req.params.token);
+  const u = row && getUser(row.user_id);
+  if (!u || u.disabled) return res.status(404).json({ error: 'This link has expired or is no longer valid. Use "Set up account" again to get a new one.' });
+  const password = String(req.body?.password || '');
+  if (password.length < 6) return res.status(400).json({ error: 'Choose a password of 6 or more characters' });
+  db.prepare('UPDATE users SET pass_hash = ? WHERE id = ?').run(hashPassword(password), u.id);
+  revokeSessions(u.id); // anyone who signed up with this email before its owner did is signed out
+  if (row.firm_id && u.role === 'team' && !u.firm_id) {
+    db.prepare("UPDATE users SET firm_id = ?, head = 0, invite_sent = 0 WHERE id = ?").run(row.firm_id, u.id);
+    startTrial(u.id);
+  }
+  db.prepare('DELETE FROM account_links WHERE user_id = ?').run(u.id);
+  startSession(res, u.id);
+  res.json({ user: meUser(getUser(u.id)) });
 });
 
 // ---------- the legal team: the Team Head invites lawyers ----------
@@ -1876,11 +1951,10 @@ app.post('/api/team', auth, headOnly, (req, res) => {
   const email = String(req.body?.email || '').toLowerCase().trim();
   if (!name || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return res.status(400).json({ error: 'Enter their name and a valid email' });
   const existing = userByEmail(email);
-  if (existing?.role === 'team' && !existing.disabled && !existing.firm_id) { // made their own account: bring them in
-    db.prepare("UPDATE users SET firm_id = ?, head = 0, invite_sent = 0 WHERE id = ?").run(req.user.firm_id, existing.id);
-    startTrial(existing.id);
-    sendInvite(existing.id, originOf(req));
-    return res.json({ ok: true, id: existing.id });
+  if (existing?.role === 'team' && !existing.disabled && !existing.firm_id) { // made their own account: they confirm from their inbox
+    // (anyone can sign up with any email, so joining waits until the inbox owner opens the link and sets their password)
+    sendSetupMail(existing, originOf(req), req.user.firm_id);
+    return res.json({ ok: true, id: existing.id, pending: true });
   }
   if (existing?.role === 'team' && !existing.disabled) return res.status(409).json({ error: existing.firm_id === req.user.firm_id ? 'They are already on the team' : 'That person already belongs to another firm on Zoit' });
   if (existing && existing.role !== 'team') return res.status(409).json({ error: 'That email belongs to a client account' });
@@ -2166,5 +2240,13 @@ app.get('/pricing', (req, res) => res.sendFile(path.join(__dirname, 'public', 'l
 app.get('*', (req, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
 // Run as a normal server locally (`npm start`); on Vercel the app is imported by api/index.js instead.
+// a request that fails unexpectedly gets an error reply instead of taking the server down
+app.use((err, req, res, next) => {
+  console.error('request failed:', req.method, req.path, err?.message);
+  if (res.headersSent) return next(err);
+  res.status(err?.status || 500).json({ error: 'Something went wrong — please try again.' });
+});
+process.on('unhandledRejection', (err) => console.error('unhandled:', err?.message || err));
+
 if (require.main === module) app.listen(PORT, () => console.log(`Zoit running at http://localhost:${PORT}`));
 module.exports = app;

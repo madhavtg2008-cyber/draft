@@ -70,7 +70,7 @@
         <input name="name" required placeholder="Full name" />
         <input name="firmName" class="for-firm" placeholder="Firm name" />
         <input name="company" class="for-client" placeholder="Company (optional)" />
-        <p class="kind-note for-firm">Added by your firm? Use that email and you'll join it.</p>
+        <p class="kind-note for-firm">Added by your firm? Use that email and we'll email you a link to join.</p>
         <p class="kind-note for-associate">Your own account. Your Team Head adds this email to bring you into the firm.</p>
         <input name="email" type="email" required placeholder="Email" />
         <input name="password" type="password" minlength="6" required placeholder="Password, 6+ characters" autocomplete="new-password" />
@@ -119,6 +119,10 @@
       <form id="joinForm" class="auth-form">
         <input name="name" required maxlength="80" placeholder="Your full name, as your lawyer has it" autocomplete="name" />
         <button class="btn-primary" type="submit">Open the case</button>
+      </form>
+      <form id="setupForm" class="auth-form hidden">
+        <input name="password" type="password" minlength="6" required placeholder="Choose a password, 6+ characters" autocomplete="new-password" />
+        <button class="btn-primary" type="submit">Save and open Zoit</button>
       </form>
       <div id="joinError" class="auth-error"></div>
     </div>

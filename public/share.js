@@ -25,7 +25,17 @@ async function showJoin(token) {
 $('#joinForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   try {
-    const { user, draftId } = await api('POST', `/api/join/${encodeURIComponent(joinToken)}`, { name: e.target.elements.name.value });
+    const r = await api('POST', `/api/join/${encodeURIComponent(joinToken)}`, { name: e.target.elements.name.value });
+    if (r.signIn) { // they already have a Zoit account: sign in, and the case opens
+      lsSet('lex_last', r.draftId);
+      history.replaceState(null, '', '/');
+      $('#join').classList.add('hidden');
+      showAuth();
+      $('#loginForm').elements.email.value = r.email;
+      $('#authError').textContent = 'You already have a Zoit account. Sign in to open the case.';
+      return;
+    }
+    const { user, draftId } = r;
     state.me = user;
     lsSet('lex_last', draftId);
     history.replaceState(null, '', '/');
@@ -33,6 +43,37 @@ $('#joinForm').addEventListener('submit', async (e) => {
     await showApp();
     history.pushState(null, '', '#final'); // straight to the clean draft
     openDoc('final');
+  } catch (err) { $('#joinError').textContent = err.message; }
+});
+
+// ---------- personal set-up link: choose a password (and join a firm, if one added you) ----------
+let setupToken = null;
+async function showSetup(token) {
+  $('#boot')?.remove();
+  setupToken = token;
+  $('#auth').classList.add('hidden');
+  $('#app').classList.add('hidden');
+  $('#join').classList.remove('hidden');
+  $('#joinForm').classList.add('hidden');
+  try {
+    const info = await api('GET', `/api/setup/${encodeURIComponent(token)}`);
+    $('#joinBy').textContent = info.firm ? `Join ${info.firm} on Zoit` : 'Finish setting up';
+    $('#joinTitle').textContent = info.name || 'Your account';
+    $('#joinSub').textContent = info.email;
+    $('#setupForm').classList.remove('hidden');
+    $('#setupForm').elements.password.focus();
+  } catch (err) {
+    $('#joinTitle').textContent = 'Link not valid';
+    $('#joinError').textContent = err.message;
+  }
+}
+$('#setupForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    state.me = (await api('POST', `/api/setup/${encodeURIComponent(setupToken)}`, { password: e.target.elements.password.value })).user;
+    history.replaceState(null, '', '/');
+    $('#join').classList.add('hidden');
+    await showApp();
   } catch (err) { $('#joinError').textContent = err.message; }
 });
 

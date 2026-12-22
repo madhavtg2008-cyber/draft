@@ -63,8 +63,10 @@ $('#tpAdd').addEventListener('submit', async (e) => {
   e.preventDefault();
   const f = e.target.elements;
   try {
-    await api('POST', '/api/team', { name: f.name.value, email: f.email.value });
-    $('#tpMsg').textContent = `Added. ${f.name.value} has been emailed an invite to join your firm on Zoit.`;
+    const r = await api('POST', '/api/team', { name: f.name.value, email: f.email.value });
+    $('#tpMsg').textContent = r.pending
+      ? `${f.name.value} already has a Zoit account. We've emailed them a link; they join your firm once they open it.`
+      : `Added. ${f.name.value} has been emailed an invite to join your firm on Zoit.`;
     e.target.reset();
     loadTeam();
   } catch (err) { $('#tpMsg').textContent = err.message; }
