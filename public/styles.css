@@ -1590,3 +1590,19 @@ body:has(#upgradeBtn:not(.hidden)) .caption-right, body:has(#upgradeBtn:not(.hid
 .home-upgrade.over { border-color: color-mix(in srgb, #c2283f 55%, transparent); }
 .view-only.clickable { cursor: pointer; }
 @media (max-width: 760px) { .upgrade-btn { display: none !important; } body:has(#upgradeBtn:not(.hidden)) .caption-right, body:has(#upgradeBtn:not(.hidden)) .ex-top { padding-right: 14px; } }
+
+/* ================= scrolling on phones ================= */
+/* Sign-in screen: it was centred with place-items:center, so when the form is taller than the phone
+   (e.g. "Set up account"), the top was cut off and could not be scrolled back to.
+   Auto margins centre it when there's room and let it start at the top when there isn't. */
+.auth { place-items: start center; }
+.auth-inner { margin-block: auto; }
+
+/* Home and Clients on a phone are fixed layers that scroll on their own. The page behind them
+   (the hidden case view) could also scroll, so swipes moved that invisible page instead of the list.
+   While they're open, the page behind stops scrolling and only the layer scrolls. */
+@media (max-width: 760px) {
+  body.home-on, body.ex-on { overflow: hidden; }
+  body.home-on #workspace, body.ex-on #workspace { display: none; }
+  .home-page, .explorer .ex-body, .explorer .ex-items { overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+}
