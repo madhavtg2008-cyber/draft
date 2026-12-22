@@ -884,7 +884,7 @@ function storedKey(name) {
   db.prepare('INSERT OR IGNORE INTO app_settings (key, value) VALUES (?, ?)').run(name, crypto.randomBytes(32).toString('hex'));
   return db.prepare('SELECT value FROM app_settings WHERE key = ?').get(name).value;
 }
-const SESSION_DAYS = 14;
+const SESSION_DAYS = 31;
 const sign = (data) => crypto.createHmac('sha256', SESSION_SECRET).update(data).digest('base64url');
 function userFromToken(token) {
   if (!token) return null;
@@ -906,6 +906,7 @@ function auth(req, res, next) {
   const row = userFromToken(parseCookies(req).lex_session);
   if (!row || (isDemoAccount(row) && !(DEMO || DEMO_LOGINS))) return res.status(401).json({ error: 'Not signed in' }); // demo accounts are off
   req.user = row;
+  renewSession(req, res, row);
   // after the free trial (or when a paid plan runs out): look around, but upgrade to change anything;
   // a lawyer who isn't in a firm yet can only look
   const free = SEAT_FREE_PATHS.some((p) => req.path === p || req.originalUrl.startsWith(p));
@@ -939,6 +940,18 @@ function laneParam(req, res, next) {
   next();
 }
 const SECURE = process.env.VERCEL || process.env.RENDER || process.env.NODE_ENV === 'production' ? '; Secure' : '';
+// keep people signed in while they use Zoit: each visit pushes the sign-in out to a fresh SESSION_DAYS
+// (at most once a day, so the cookie isn't rewritten on every request)
+function renewSession(req, res, row) {
+  const token = parseCookies(req).lex_session;
+  if (!token || res.headersSent) return;
+  if (SESSION_SECRET && token.startsWith('s.')) {
+    const exp = Number(token.split('.')[2]);
+    if (exp - Date.now() < (SESSION_DAYS - 1) * 86400000) startSession(res, row.id);
+  } else {
+    res.setHeader('Set-Cookie', `lex_session=${token}; HttpOnly; Path=/; SameSite=Lax; Max-Age=${60 * 60 * 24 * SESSION_DAYS}${SECURE}`);
+  }
+}
 function startSession(res, userId) {
   let token;
   if (SESSION_SECRET) {
