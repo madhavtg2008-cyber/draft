@@ -62,7 +62,9 @@ async function setupSocial() {
     try {
       await loadScript('https://accounts.google.com/gsi/client');
       google.accounts.id.initialize({ client_id: authConfig.google, callback: (r) => socialSignedIn('/api/auth/google', { credential: r.credential }) });
-      google.accounts.id.renderButton($('#googleSlot'), { theme: 'filled_black', size: 'large', width: 380, text: 'continue_with', shape: 'rectangular' });
+      // Google's button has a fixed width, so make it fit the screen (380 on a computer, narrower on a phone)
+      const gWidth = Math.round(Math.max(200, Math.min(380, window.innerWidth - 48)));
+      google.accounts.id.renderButton($('#googleSlot'), { theme: 'filled_black', size: 'large', width: gWidth, text: 'continue_with', shape: 'rectangular' });
       $('#googleBtn').classList.add('hidden'); // Google's own button replaces ours
     } catch { /* fall back to the plain button's message */ }
   }

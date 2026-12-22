@@ -1632,3 +1632,23 @@ body:has(#upgradeBtn:not(.hidden)) .caption-right, body:has(#upgradeBtn:not(.hid
 .pl-hist span { flex: none; font-weight: 600; text-align: right; }
 .pl-hist em { display: block; font-style: normal; font-weight: 400; font-size: 11px; color: var(--graphite); }
 .pl-hist .pl-none { color: var(--graphite); font-style: italic; }
+
+/* ================= sign-in screen on a phone: fit the width, a little smaller ================= */
+/* The column can't grow wider than the screen, so nothing (like Google's button) pushes it sideways */
+.auth { grid-template-columns: minmax(0, 1fr); overflow-x: hidden; }
+.auth-inner { min-width: 0; justify-self: center; }
+.social-slot { max-width: 100%; overflow: hidden; }
+@media (max-width: 480px) {
+  .auth { padding: 20px 20px 28px; }
+  .auth .mark { width: 38px; height: 38px; font-size: 20px; margin-bottom: 12px; }
+  .wordmark { font-size: 11.5px; }
+  .auth-line { font-size: 32px; margin: 16px 0 24px; }
+  .auth-switch { gap: 22px; margin-bottom: 14px; }
+  .auth-tab { font-size: 11px; }
+  .auth-form { gap: 6px; }
+  .auth-form input { font-size: 16px; padding: 11px 2px; } /* 16px stops iPhones zooming in on tap */
+  .auth-form .btn-primary { margin-top: 10px; padding: 12px; }
+  .auth-error { min-height: 16px; margin-top: 10px; font-size: 14px; }
+  .or { margin: 14px 0 10px; }
+  .kind span { padding: 9px 4px; font-size: 11.5px; }
+}
