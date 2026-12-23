@@ -120,7 +120,7 @@ window.addEventListener('load', async () => {
   catch { showAuth(); }
 });
 
-const PHRASES = ['Draft with precision.', 'Negotiate in the open.', 'Deliberate in private.', 'Execute with certainty.'];
+const PHRASES = ['Draft with precision.', 'Negotiate in the open.', 'Close the deal, not your inbox.', 'Execute with certainty.'];
 let typeTimer;
 function typewriter() {
   const el = $('#typewriter');
