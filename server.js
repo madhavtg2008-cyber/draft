@@ -218,6 +218,10 @@ function verifyPassword(pw, stored) {
 }
 const publicUser = (u) => u && ({ id: u.id, name: u.name, email: u.email, role: u.role, title: u.title, color: u.color, head: !!u.head,
   canUpload: canUploadClean(u), canConfirm: canConfirm(u) });
+// what a given viewer may see about someone: a client gets names and colours only, never a lawyer's email or permissions
+const publicUserFor = (u, viewer) => u && (viewer?.role === 'team' || u.id === viewer?.id
+  ? publicUser(u)
+  : { id: u.id, name: u.name, role: u.role, title: u.title, color: u.color, head: !!u.head });
 // the signed-in person's own view of their firm and plan
 // ---------- seats: every lawyer (the Team Head too) is ₹250 a month ----------
 // A firm's lawyers can only use Zoit while their seat is active. An associate's invite email
@@ -842,10 +846,18 @@ db.prepare("UPDATE users SET trial_until = ? WHERE role = 'team' AND (seat_statu
 // ---------- realtime (Server-Sent Events) ----------
 const streams = new Set(); // { res, user, draftId }
 
-function presenceFor(draftId) {
+function presenceFor(draftId, viewer) {
   const seen = new Map();
-  for (const s of streams) if (s.draftId === draftId) seen.set(s.user.id, publicUser(s.user));
+  for (const s of streams) if (s.draftId === draftId) seen.set(s.user.id, publicUserFor(s.user, viewer));
   return [...seen.values()];
+}
+// presence goes out to each open stream in the form that viewer is allowed to see
+function broadcastPresence(draftId) {
+  const draft = db.prepare('SELECT * FROM drafts WHERE id = ?').get(draftId);
+  for (const s of streams) {
+    if (s.draftId !== draftId || !canSeeDraft(s.user, draft)) continue;
+    s.res.write(`event: presence\ndata: ${JSON.stringify({ draftId, lane: null, users: presenceFor(draftId, s.user) })}\n\n`);
+  }
 }
 function broadcast(draftId, type, payload = {}, { lane = null, excludeUserId = null } = {}) {
   const draft = db.prepare('SELECT * FROM drafts WHERE id = ?').get(draftId);
@@ -1340,7 +1352,7 @@ app.get('/api/drafts/:id', auth, loadDraft, (req, res) => {
     FROM requests r JOIN users u ON u.id = r.requested_by WHERE r.draft_id = ? AND r.status = 'pending' ORDER BY r.id`).all(d.id);
   // the matter's details, with this document's own id, name, folder and page set-up
   const draft = { ...m, id: d.id, matterId: m.id, tracking: req.user.role === 'team' ? m.tracking : undefined, docName: docName(d), folder: d.folder || null, headMade: headMade(m), page: pageOf(d), client: m.client_id ? publicUser(getUser(m.client_id)) : null };
-  res.json({ draft, documents: matterDocs(m.id), folders: matterFolders(m), lanes, comments, activity, people, head, requests, presence: presenceFor(d.id) });
+  res.json({ draft, documents: matterDocs(m.id), folders: matterFolders(m), lanes, comments, activity, people, head, requests, presence: presenceFor(d.id, req.user) });
 });
 
 app.patch('/api/drafts/:id', auth, loadDraft, (req, res) => {
@@ -1432,7 +1444,8 @@ app.put('/api/drafts/:id/lanes/:lane', auth, loadDraft, laneParam, (req, res) =>
   if (base !== null && prev && prev.content !== base && prev.content !== content) { content = clean(merge3(base, content, prev.content)); merged = true; }
   // a note marks a deliberate step (e.g. "Imported Lease.docx") as its own version
   const note = req.body?.note ? String(req.body.note).slice(0, 140) : null;
-  const setup = cleanPage(req.body?.page); // an imported Word file brings its own page size & margins
+  // page size & margins (e.g. from an imported Word file) are the firm's to set, not the client's
+  const setup = req.user.role === 'team' && !lockedForAssociate(req.user, req.draft) ? cleanPage(req.body?.page) : null;
   if (setup) { db.prepare('UPDATE drafts SET page_setup = ? WHERE id = ?').run(JSON.stringify(setup), req.draft.id); broadcast(req.draft.id, 'draft', { by: req.user.name, kind: 'page' }); }
   if (!(prev && prev.content === content)) {
     saveLane(req.draft.id, lane, content, req.user, note, !!note, trackingOn(req.draft.id, lane));
@@ -2262,12 +2275,12 @@ app.get('/api/events', auth, (req, res) => {
   res.write('retry: 3000\n\n');
   const stream = { res, user: req.user, draftId };
   streams.add(stream);
-  if (draftId) broadcast(draftId, 'presence', { users: presenceFor(draftId) });
+  if (draftId) broadcastPresence(draftId);
   const ping = setInterval(() => res.write(': ping\n\n'), 25000);
   req.on('close', () => {
     clearInterval(ping);
     streams.delete(stream);
-    if (draftId) broadcast(draftId, 'presence', { users: presenceFor(draftId) });
+    if (draftId) broadcastPresence(draftId);
   });
 });
 
