@@ -216,6 +216,8 @@ async function showHome(fromHistory = false) {
   $('#homeBtn').classList.add('on');
   if (!fromHistory && !was) history.pushState({ zoit: 'home' }, '', location.pathname);
   showCaseLinks();
+  // not in a firm yet: a welcome screen to start a firm or join one, instead of empty pages
+  if (!state.me.firm) { homeEl.innerHTML = welcomeHtml(); return; }
   if (!ex.loaded) homeEl.innerHTML = '<div class="ex-empty-page"><span>Loading…</span></div>';
   try { ex.data = await api('GET', '/api/explorer'); ex.loaded = true; } catch { /* show what we have */ }
   if (!homeEl.classList.contains('hidden')) homeEl.innerHTML = homeHtml();
@@ -253,6 +255,49 @@ function homeHtml() {
       : '<p class="home-none">No clients yet — add your first with “New client”.</p>'}
   </section>`;
 }
+// ---------- Welcome: a lawyer who isn't in a firm yet starts one, or joins theirs ----------
+function welcomeHtml() {
+  const first = esc((state.me?.name || '').split(' ')[0]);
+  return `<section class="ex-home welcome">
+    <div class="ex-hello"><h1>Welcome to Zoit, ${first}.</h1><p>You're not in a firm yet. Start your own, or join the firm you work with.</p></div>
+    <div class="wl-cards">
+      <form class="wl-card" id="wlStart">
+        <b>Start a firm</b>
+        <small>You'll be its Team Head, and you can add your lawyers from the Team panel.</small>
+        <input name="name" required maxlength="80" placeholder="Firm name" autocomplete="organization" />
+        <button type="submit" class="wl-go">Create my firm</button>
+      </form>
+      <div class="wl-card">
+        <b>Join your firm</b>
+        <small>Ask your Team Head to add <strong>${esc(state.me?.email || '')}</strong> in their Team panel. Zoit then emails you a link. Open it to join.</small>
+        <button type="button" class="wl-ghost" data-welcome="check">I've joined, check again</button>
+      </div>
+    </div>
+    <p class="wl-msg" id="wlMsg"></p>
+  </section>`;
+}
+homeEl.addEventListener('submit', async (e) => {
+  if (e.target.id !== 'wlStart') return;
+  e.preventDefault();
+  const btn = e.target.querySelector('button'), msg = $('#wlMsg');
+  btn.disabled = true; btn.textContent = 'Creating…'; msg.textContent = '';
+  try {
+    state.me = (await api('POST', '/api/firm/start', { name: e.target.elements.name.value })).user;
+    ex.loaded = false;
+    await showApp();
+    showHome(true);
+  } catch (err) { msg.textContent = err.message; btn.disabled = false; btn.textContent = 'Create my firm'; }
+});
+homeEl.addEventListener('click', async (e) => {
+  if (e.target.closest('[data-welcome="check"]')) {
+    const msg = $('#wlMsg');
+    try {
+      state.me = (await api('GET', '/api/me')).user;
+      if (state.me.firm) { ex.loaded = false; await showApp(); showHome(true); }
+      else msg.textContent = "You're not in a firm yet. Once your Team Head adds you, open the link Zoit emails you.";
+    } catch (err) { msg.textContent = err.message; }
+  }
+});
 homeEl.addEventListener('click', (e) => {
   const open = e.target.closest('[data-open-draft]');
   if (open) { hideHome(); return openMatter(Number(open.dataset.openDraft)); }

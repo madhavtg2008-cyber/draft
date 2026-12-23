@@ -105,6 +105,29 @@ function renderPlans() {
       <p class="pl-note">${note}</p>
     </div>`;
 
+  // ----- storage: how much is used, and buying more -----
+  const st0 = billing.storage;
+  const fmtGb = (b) => { const g = b / 1024 ** 3; return Number.isInteger(g) ? String(g) : g >= 10 ? g.toFixed(0) : g >= 1 ? g.toFixed(1) : g >= 0.01 ? g.toFixed(2) : (b / 1024 ** 2).toFixed(1) + ' MB'; };
+  const storageHtml = !st0 ? '' : st0.unlimited
+    ? '<div class="pl-label">Storage</div><p class="pl-after">Unlimited on the owner account.</p>'
+    : (() => {
+      const used = st0.used, lim = st0.limit, full = used >= lim, frac = Math.min(1, used / lim);
+      const usedTxt = /MB$/.test(fmtGb(used)) ? fmtGb(used) : `${fmtGb(used)} GB`;
+      const prices = st0.prices || { 1: st0.pricePerGb }, maxGb = Math.max(...Object.keys(prices).map(Number)), pick = Math.min(billing.buyGb || 1, maxGb);
+      return `<div class="pl-label">Storage</div>
+        <div class="pl-store${full ? ' full' : ''}">
+          <div class="pl-store-top"><b>${usedTxt} of ${fmtGb(lim)} GB used</b>${full ? '<span class="pl-badge off">Full</span>' : ''}</div>
+          <div class="pl-bar"><i style="width:${(frac * 100).toFixed(1)}%"></i></div>
+          <small>${st0.freeGb} GB free${st0.extraGb ? ` + ${st0.extraGb} GB bought` : ''}. ${full ? 'New saves are paused until you add more. Nothing you have is lost.' : 'Extra storage is a one-time payment, and it stays yours.'}</small>
+          ${billing.razorpayKey ? `<div class="pl-slide">
+            <div class="pl-slide-top"><span>Add <b id="plGbOut">${pick} GB</b></span><b id="plGbPrice">${rupees(prices[pick])}</b></div>
+            <input id="plGb" type="range" min="1" max="${maxGb}" step="1" value="${pick}" aria-label="How much storage to add" />
+            <div class="pl-slide-ends"><span>1 GB</span><span>${maxGb} GB</span></div>
+            <button type="button" class="pl-ghost" data-buy-storage>Buy ${pick} GB — ${rupees(prices[pick])}</button>
+          </div>` : ''}
+        </div>`;
+    })();
+
   // ----- change the billing cycle, and pay -----
   const card = (x) => `<button class="pl-opt${x.id === plan.id ? ' on' : ''}" data-plan="${x.id}">
       <span class="pl-opt-name">${x.name} <small>${cycleWord(x.cycle)}</small></span>
@@ -122,7 +145,7 @@ function renderPlans() {
   // ----- payment history -----
   const hist = billing.history || [];
   const rows = hist.length
-    ? hist.map((h) => `<li><div><b>${fmtDay(h.paidAt)}</b><small>Standard ${cycleWord(h.cycle)}${h.ref ? ` · ref …${esc(h.ref)}` : ''}</small></div><span>${rupees(h.amount)}<em>Paid</em></span></li>`).join('')
+    ? hist.map((h) => `<li><div><b>${fmtDay(h.paidAt)}</b><small>${h.storageGb ? `Extra storage · ${h.storageGb} GB` : `Standard ${cycleWord(h.cycle)}`}${h.ref ? ` · ref …${esc(h.ref)}` : ''}</small></div><span>${rupees(h.amount)}<em>Paid</em></span></li>`).join('')
     : '<li class="pl-none">No payments yet.</li>';
 
   $('#plList').innerHTML = `
@@ -133,6 +156,7 @@ function renderPlans() {
         <input id="plPhone" type="tel" inputmode="numeric" autocomplete="tel-national" maxlength="14" placeholder="10-digit mobile number" value="${esc(billing.phone || '')}" /></label>` : ''}
     <button type="button" class="pl-upgrade" data-upgrade>${label}</button>
     <p class="pl-after">${after}</p>`}
+    ${storageHtml}
     <div class="pl-label">Payment history</div>
     <ul class="pl-hist">${rows}</ul>
     <p class="pl-perks">Your own plan — every lawyer pays for themselves. Clients always use Zoit free.</p>`;
@@ -152,6 +176,15 @@ document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !planPan
 document.addEventListener('mousedown', (e) => {
   if (!planPanel.classList.contains('hidden') && !e.target.closest('#planPanel, #pmPlan, #meCard, #upgradeBtn, .home-upgrade, #viewOnly')) closePlans();
 });
+// the storage slider: the amount and the price follow it as it moves
+$('#plList').addEventListener('input', (e) => {
+  if (e.target.id !== 'plGb' || !billing?.storage) return;
+  const gb = Number(e.target.value), price = (billing.storage.prices || {})[gb];
+  billing.buyGb = gb;
+  $('#plGbOut').textContent = `${gb} GB`;
+  $('#plGbPrice').textContent = rupees(price);
+  const btn = $('[data-buy-storage]'); if (btn) btn.textContent = `Buy ${gb} GB — ${rupees(price)}`;
+});
 $('#plList').addEventListener('click', async (e) => {
   const opt = e.target.closest('[data-plan]');
   if (opt && !opt.classList.contains('on')) {
@@ -163,6 +196,18 @@ $('#plList').addEventListener('click', async (e) => {
     try { state.me = (await planSaving).user; fillProfile(); }
     catch (err) { billing.plan = before; renderPlans(); $('#plMsg').textContent = err.message; }
     finally { planSaving = null; }
+    return;
+  }
+  const buy = e.target.closest('[data-buy-storage]');
+  if (buy) {
+    const phoneIn = $('#plPhone');
+    if (phoneIn) {
+      const digits = phoneIn.value.replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, '');
+      if (!/^[6-9]\d{9}$/.test(digits)) { $('#plMsg').textContent = 'Enter your 10-digit mobile number to pay.'; phoneIn.focus(); return; }
+      billing.phone = digits;
+    }
+    billing.buyGb = Number($('#plGb')?.value) || 1;
+    await payForSeats([state.me.id], buy, { storageGb: billing.buyGb });
     return;
   }
   const up = e.target.closest('[data-upgrade]');
@@ -179,7 +224,7 @@ $('#plList').addEventListener('click', async (e) => {
   }
 });
 // pay for your plan (also used from the Team panel)
-async function payForSeats(ids, btn) {
+async function payForSeats(ids, btn, opts = {}) { // opts.storageGb: buy that much extra storage instead of the plan
   const label = btn?.textContent;
   const busy = (on, text) => { if (btn) { btn.disabled = on; btn.textContent = on ? text : label; } };
   const done = async (r) => {
@@ -188,7 +233,7 @@ async function payForSeats(ids, btn) {
     renderPlans();
     fillProfile();
     if (typeof loadTeam === 'function') loadTeam();
-    confirmDone('Payment received — your plan is active');
+    confirmDone(opts.storageGb ? `Payment received — ${opts.storageGb} GB added` : 'Payment received — your plan is active');
     applyPlanUI();
   };
   $('#plMsg').textContent = '';
@@ -197,7 +242,9 @@ async function payForSeats(ids, btn) {
     if (!billing?.razorpayKey) { busy(true, 'Paying…'); return await done(await api('POST', '/api/billing/pay', { ids })); }
     busy(true, 'Opening checkout…');
     await loadCheckout();
-    const order = await api('POST', '/api/billing/order', { ids, plan: billing?.plan, phone: billing?.phone }); // the price is worked out on the server
+    const order = opts.storageGb
+      ? await api('POST', '/api/billing/storage-order', { gb: opts.storageGb, phone: billing?.phone }) // priced on the server too
+      : await api('POST', '/api/billing/order', { ids, plan: billing?.plan, phone: billing?.phone }); // the price is worked out on the server
     const rzp = new window.Razorpay({
       key: order.key, order_id: order.order_id, amount: order.amount, currency: order.currency,
       name: 'Zoit', description: order.description, prefill: order.prefill, theme: { color: '#121212' },

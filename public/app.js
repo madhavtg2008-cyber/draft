@@ -25,7 +25,9 @@ async function api(method, url, body) {
   const res = await fetch(url, { method, headers: body ? { 'Content-Type': 'application/json' } : {}, body: body ? JSON.stringify(body) : undefined });
   const data = await res.json().catch(() => ({}));
   if (res.status === 402 && data.upgrade && typeof openPlans === 'function') openPlans(); // the free trial is over (plans.js)
-  if (!res.ok) throw Object.assign(new Error(data.error || 'Request failed'), { status: res.status });
+  // storage full: show the plan panel (it has "Buy storage"), at most once every 5 minutes
+  if (res.status === 402 && data.storageFull && data.mine && typeof openPlans === 'function' && Date.now() - (api.storageAt || 0) > 300000) { api.storageAt = Date.now(); openPlans(); }
+  if (!res.ok) throw Object.assign(new Error(data.error || 'Request failed'), { status: res.status, storageFull: !!data.storageFull });
   return data;
 }
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -177,7 +179,7 @@ $$('.demo button').forEach((b) => b.addEventListener('click', () => {
 async function showApp() {
   const me = state.me;
   $('#boot')?.remove();
-  document.body.className = `role-${me.role}${me.head ? ' is-head' : ''}`;
+  document.body.className = `role-${me.role}${me.head ? ' is-head' : ''}${me.role === 'team' && !me.firm ? ' no-firm' : ''}`;
   document.documentElement.style.setProperty('--me', me.color);
   $('#auth').classList.add('hidden');
   $('#app').classList.remove('hidden');
@@ -191,7 +193,7 @@ async function showApp() {
   const vo = $('#viewOnly');
   clearTimeout(vo._hideTimer);
   vo.classList.remove('fading');
-  vo.classList.toggle('hidden', !(noFirm || over));
+  vo.classList.toggle('hidden', !over); // not in a firm: the welcome screen on Home says what to do
   vo.classList.toggle('clickable', over);
   const voText = over ? 'Your free trial has ended — everything is still here. Tap to upgrade and keep editing.'
     : `You're not in a firm yet. Ask your Team Head to add ${me.email} in their Team panel — you'll see your firm's cases here once they do.`;
@@ -905,6 +907,11 @@ async function save() {
       if (state.view === 'changes') renderChanges();
     }
   } catch (err) {
+    if (err.storageFull) { // your text stays here; it saves once there's room (try again every 30 seconds)
+      setDocState('Not saved — storage is full. Your text is kept here, and it saves once you add storage.');
+      state.saveTimer = setTimeout(save, 30000);
+      return;
+    }
     setDocState(`Not saved — ${err.message}. Retrying…`);
     state.saveTimer = setTimeout(save, 3000);
   }

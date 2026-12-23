@@ -174,7 +174,8 @@ for (const sql of [
   'ALTER TABLE drafts ADD COLUMN folder TEXT',                             // the folder a document sits in, within its matter
   'ALTER TABLE drafts ADD COLUMN folders TEXT',                            // a matter's folders, kept even while empty (JSON list)
   'ALTER TABLE drafts ADD COLUMN doc_name TEXT',
-  'ALTER TABLE users ADD COLUMN phone TEXT',                               // mobile number for Razorpay, so checkout can skip its contact screen                           // the document's own name (the matter's first one: "Main draft")
+  'ALTER TABLE users ADD COLUMN phone TEXT',
+  'ALTER TABLE users ADD COLUMN storage_extra_gb INTEGER NOT NULL DEFAULT 0', // extra storage bought, in GB, on top of the free 1 GB                               // mobile number for Razorpay, so checkout can skip its contact screen                           // the document's own name (the matter's first one: "Main draft")
 ]) { try { db.exec(sql); } catch { /* already there */ } }
 // Each law firm is its own private workspace with its own Team Head, team, matters and plan.
 db.exec(`CREATE TABLE IF NOT EXISTS firms (
@@ -901,7 +902,7 @@ function userFromToken(token) {
   }
   return db.prepare('SELECT u.* FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ? AND u.disabled = 0').get(token) || null;
 }
-const SEAT_FREE_PATHS = ['/api/me', '/api/billing', '/api/plans', '/api/auth/logout', '/api/team', '/api/me/tour'];
+const SEAT_FREE_PATHS = ['/api/me', '/api/billing', '/api/plans', '/api/auth/logout', '/api/team', '/api/me/tour', '/api/firm/start'];
 function auth(req, res, next) {
   const row = userFromToken(parseCookies(req).lex_session);
   if (!row || (isDemoAccount(row) && !(DEMO || DEMO_LOGINS))) return res.status(401).json({ error: 'Not signed in' }); // demo accounts are off
@@ -918,6 +919,54 @@ function auth(req, res, next) {
   if (!row.last_seen || now() - row.last_seen > 60000) db.prepare('UPDATE users SET last_seen = ? WHERE id = ?').run(now(), row.id);
   next();
 }
+// ---------- storage: every lawyer gets 1 GB free, and can buy more at ₹100 per GB ----------
+// A matter's data (every saved version, the live sheets, remarks and upload requests, its documents
+// included) counts towards the lawyer who opened the matter. Clients never pay: their edits count
+// towards the matter's lawyer. The shared sample matter doesn't count. The site owner has no limit.
+const GB = 1024 ** 3, FREE_GB = 1, STORAGE_PRICE_PER_GB = 100;
+// what extra storage costs, by GB bought at once (1 to 10): the more you take, the less each GB costs
+const STORAGE_PRICES = { 1: 100, 2: 190, 3: 270, 4: 340, 5: 400, 6: 460, 7: 510, 8: 560, 9: 610, 10: 650 };
+const storageLimit = (u) => (FREE_GB + Math.max(0, Number(u?.storage_extra_gb) || 0)) * GB;
+const storageCache = new Map(); // user id -> { bytes, at }: counting is a few SUMs, so keep it for a minute
+function storageUsed(uid, fresh = false) {
+  const hit = storageCache.get(uid);
+  if (!fresh && hit && Date.now() - hit.at < 60000) return hit.bytes;
+  const row = db.prepare(`WITH m AS (SELECT id FROM drafts WHERE created_by = ? AND sample = 0 AND parent_id IS NULL),
+      d AS (SELECT id FROM drafts WHERE id IN (SELECT id FROM m) OR parent_id IN (SELECT id FROM m))
+    SELECT COALESCE((SELECT SUM(length(CAST(content AS BLOB))) FROM versions WHERE draft_id IN (SELECT id FROM d)), 0)
+         + COALESCE((SELECT SUM(length(CAST(tokens AS BLOB))) FROM lane_state WHERE draft_id IN (SELECT id FROM d)), 0)
+         + COALESCE((SELECT SUM(length(CAST(body AS BLOB))) FROM comments WHERE draft_id IN (SELECT id FROM d)), 0)
+         + COALESCE((SELECT SUM(length(CAST(content AS BLOB))) FROM requests WHERE draft_id IN (SELECT id FROM d)), 0) AS bytes`).get(uid);
+  const bytes = Number(row?.bytes) || 0;
+  storageCache.set(uid, { bytes, at: Date.now() });
+  return bytes;
+}
+const STORAGE_FULL = 'Your storage is full. Buy more storage to keep saving — nothing you already have is lost.';
+// saves that add data are refused once the matter's lawyer is at their limit (reading, deleting,
+// renaming, accepting changes and everything else still works; clients are never stopped)
+const STORAGE_WRITES = [
+  ['POST', /^\/api\/drafts$/], ['PUT', /^\/api\/drafts\/\d+\/lanes\/[^/]+$/], ['POST', /^\/api\/drafts\/\d+\/comments$/],
+  ['POST', /^\/api\/drafts\/\d+\/documents$/], ['POST', /^\/api\/drafts\/\d+\/lanes\/[^/]+\/new-document$/],
+  ['POST', /^\/api\/drafts\/\d+\/history\/[^/]+\/\d+\/restore$/], ['POST', /^\/api\/drafts\/\d+\/promote$/], ['POST', /^\/api\/drafts\/\d+\/to-client$/],
+];
+app.use((req, res, next) => {
+  if (!STORAGE_WRITES.some(([m, re]) => m === req.method && re.test(req.path))) return next();
+  const me = userFromToken(parseCookies(req).lex_session);
+  if (!me || me.role !== 'team' || !me.firm_id) return next(); // clients, and anyone the auth check will turn away
+  let owner = me;
+  const id = Number((req.path.match(/^\/api\/drafts\/(\d+)/) || [])[1]);
+  if (id) { // an existing matter (or a document in it): its lawyer's storage
+    const d = db.prepare('SELECT id, parent_id, created_by, sample FROM drafts WHERE id = ?').get(id);
+    const top = d?.parent_id ? db.prepare('SELECT id, created_by, sample FROM drafts WHERE id = ?').get(d.parent_id) : d;
+    if (!top || top.sample) return next();
+    owner = top.created_by === me.id ? me : getUser(top.created_by);
+  }
+  if (!owner || owner.role !== 'team' || isOwner(owner)) return next();
+  if (storageUsed(owner.id) < storageLimit(owner)) return next();
+  if (storageUsed(owner.id, true) < storageLimit(owner)) return next(); // recount before refusing
+  const mine = owner.id === me.id;
+  res.status(402).json({ error: mine ? STORAGE_FULL : `${owner.name}'s storage is full, so this matter can't take new saves until they buy more.`, storageFull: true, mine });
+});
 const teamOnly = (req, res, next) => (req.user.role === 'team' ? next() : res.status(403).json({ error: 'Legal team only' }));
 const headOnly = (req, res, next) => (req.user.head ? next() : res.status(403).json({ error: 'Only the Team Head can do this' }));
 // Associates never delete matters, documents or folders, and can't change a document or matter the
@@ -1064,6 +1113,7 @@ function folderTree(id) {
 
 app.get('/api/explorer', auth, teamOnly, (req, res) => {
   const fid = req.user.firm_id;
+  if (!fid) return res.json({ clients: [], folders: [], drafts: [] }); // not in a firm yet: nothing to show (and no query with an empty firm)
   const drafts = db.prepare(`SELECT d.id, d.title, d.matter_no, d.status, d.client_id, d.folder_id, d.created_by, d.updated_at, d.created_at, d.sample,
       u.name AS creator, (SELECT COUNT(*) FROM drafts x WHERE x.parent_id = d.id) AS docs
     FROM drafts d LEFT JOIN users u ON u.id = d.created_by WHERE d.firm_id = ? AND d.parent_id IS NULL ORDER BY d.updated_at DESC`).all(fid);
@@ -1170,6 +1220,7 @@ app.get('/api/drafts', auth, (req, res) => {
   const base = 'SELECT d.*, c.name AS client_name FROM drafts d LEFT JOIN users c ON c.id = d.client_id';
   const own = 'd.created_by = ? OR d.client_id = ? OR EXISTS (SELECT 1 FROM matter_access a WHERE a.draft_id = d.id AND a.email = ?)';
   const me = [req.user.id, req.user.id, String(req.user.email).toLowerCase()];
+  if (req.user.role === 'team' && !req.user.firm_id) return res.json({ drafts: [] }); // not in a firm yet
   const rows = req.user.role === 'team' // the whole team shares the firm's matters
     ? db.prepare(`${base} WHERE d.parent_id IS NULL AND d.firm_id = ? ORDER BY d.updated_at DESC`).all(req.user.firm_id)
     : db.prepare(`${base} WHERE d.parent_id IS NULL AND (${own}) ORDER BY d.updated_at DESC`).all(...me);
@@ -1936,6 +1987,7 @@ app.post('/api/setup/:token', (req, res) => {
 
 // ---------- the legal team: the Team Head invites lawyers ----------
 app.get('/api/team', auth, teamOnly, (req, res) => {
+  if (!req.user.firm_id) return res.json({ team: [] }); // not in a firm yet
   res.json({ team: db.prepare("SELECT id, name, email, title, color, head, perm_upload, perm_confirm, pass_hash != '' AS active, COALESCE(seat_status, 'active') AS seat FROM users WHERE role = 'team' AND disabled = 0 AND firm_id = ? ORDER BY head DESC, name").all(req.user.firm_id) });
 });
 // the Team Head sets what an associate may do
@@ -2064,9 +2116,11 @@ app.get('/api/billing', auth, teamOnly, (req, res) => {
   const u = req.user;
   // payment history for the plan page: only payments that went through, newest first
   const history = db.prepare("SELECT plan, amount, currency, payment_id, paid_at FROM payments WHERE user_id = ? AND status = 'paid' ORDER BY paid_at DESC LIMIT 24").all(u.id)
-    .map((p) => ({ plan: p.plan, cycle: (PLANS[p.plan] || PLANS.monthly).cycle, amount: p.amount / 100, currency: p.currency, ref: p.payment_id ? String(p.payment_id).slice(-8) : null, paidAt: p.paid_at }));
+    .map((p) => ({ plan: p.plan, cycle: (PLANS[p.plan] || PLANS.monthly).cycle, storageGb: /^storage-\d+$/.test(p.plan) ? Number(p.plan.slice(8)) : null,
+      amount: p.amount / 100, currency: p.currency, ref: p.payment_id ? String(p.payment_id).slice(-8) : null, paidAt: p.paid_at }));
+  const storage = { used: storageUsed(u.id, true), limit: storageLimit(u), extraGb: Number(u.storage_extra_gb) || 0, freeGb: FREE_GB, pricePerGb: STORAGE_PRICE_PER_GB, prices: STORAGE_PRICES, unlimited: isOwner(u) };
   res.json({ plans: Object.values(PLANS), currency: CURRENCY, plan: userPlan(u).id, state: seatState(u), trialUntil: u.trial_until || null, paidUntil: u.seat_until || null,
-    owner: isOwner(u), history, phone: u.phone || '',
+    owner: isOwner(u), history, phone: u.phone || '', storage,
     payments: PAYMENTS_READY || DEMO, razorpayKey: PAYMENTS_READY ? RZP_ID : null }); // the key id is public; the secret never leaves the server
 });
 app.post('/api/billing/plan', auth, teamOnly, (req, res) => {
@@ -2114,6 +2168,27 @@ app.post('/api/billing/order', auth, teamOnly, async (req, res) => {
     res.status(500).json({ error: `Couldn’t start the payment: ${err.message}` });
   }
 });
+// buy extra storage, 1 to 10 GB at a time, added for good (priced from STORAGE_PRICES, never taken from the page)
+app.post('/api/billing/storage-order', auth, teamOnly, async (req, res) => {
+  if (!PAYMENTS_READY) return res.status(501).json({ error: 'Online payment is not set up yet', manual: true });
+  const gb = Math.floor(Number(req.body?.gb));
+  if (!STORAGE_PRICES[gb]) return res.status(400).json({ error: 'Choose between 1 and 10 GB' });
+  const phone = String(req.body?.phone || req.user.phone || '').replace(/\D/g, '').replace(/^(91|0)(?=\d{10}$)/, '');
+  if (phone && !/^[6-9]\d{9}$/.test(phone)) return res.status(400).json({ error: 'Enter a 10-digit mobile number' });
+  if (phone && phone !== req.user.phone) db.prepare('UPDATE users SET phone = ? WHERE id = ?').run(phone, req.user.id);
+  const amount = STORAGE_PRICES[gb] * 100; // paise, from the price table here (never from the page)
+  try {
+    const order = await razorpay('POST', '/orders', { amount, currency: 'INR', receipt: `zoit-st-${req.user.id}-${now()}`.slice(0, 40), notes: { user: String(req.user.id), storage_gb: String(gb) } });
+    db.prepare('INSERT INTO payments (firm_id, user_id, order_id, amount, currency, plan, seats, created_at) VALUES (?,?,?,?,?,?,?,?)')
+      .run(req.user.firm_id || 0, req.user.id, order.id, order.amount, order.currency, `storage-${gb}`, JSON.stringify([req.user.id]), now());
+    res.json({ order_id: order.id, amount: order.amount, currency: order.currency, key: RZP_ID, description: `Zoit extra storage · ${gb} GB`,
+      prefill: { name: req.user.name, email: req.user.email, contact: phone ? `+91${phone}` : undefined } });
+  } catch (err) {
+    console.warn('razorpay storage order:', err.message);
+    if (err.status === 401) return res.status(401).json({ error: 'Payments are misconfigured (Razorpay rejected the keys) — please tell Zoit' });
+    res.status(500).json({ error: `Couldn’t start the payment: ${err.message}` });
+  }
+});
 // 3. Razorpay says it's paid: check its signature (HMAC-SHA256 of "order_id|payment_id" with the key secret)
 app.post('/api/billing/verify', auth, teamOnly, (req, res) => {
   const { razorpay_order_id: orderId, razorpay_payment_id: paymentId, razorpay_signature: signature } = req.body || {};
@@ -2128,10 +2203,26 @@ app.post('/api/billing/verify', auth, teamOnly, (req, res) => {
   }
   if (pay.status !== 'paid') { // each payment counts once
     db.prepare("UPDATE payments SET status = 'paid', payment_id = ?, paid_at = ? WHERE id = ?").run(String(paymentId), now(), pay.id);
-    const days = (PLANS[pay.plan] || userPlan(req.user)).days;
-    for (const uid of JSON.parse(pay.seats)) activateSeat(uid, originOf(req), days);
+    if (/^storage-\d+$/.test(pay.plan)) { // extra storage: added for good
+      db.prepare('UPDATE users SET storage_extra_gb = COALESCE(storage_extra_gb, 0) + ? WHERE id = ?').run(Number(pay.plan.slice(8)), pay.user_id);
+      storageCache.delete(pay.user_id);
+    } else {
+      const days = (PLANS[pay.plan] || userPlan(req.user)).days;
+      for (const uid of JSON.parse(pay.seats)) activateSeat(uid, originOf(req), days);
+    }
   }
   res.json({ ok: true, user: meUser(getUser(req.user.id)) });
+});
+// a lawyer who isn't in a firm yet starts their own: a new firm with them as its Team Head
+app.post('/api/firm/start', auth, teamOnly, (req, res) => {
+  if (req.user.firm_id) return res.status(409).json({ error: 'You are already in a firm' });
+  const name = String(req.body?.name || '').trim().slice(0, 80);
+  if (!name) return res.status(400).json({ error: "Enter your firm's name" });
+  const fid = createFirm(name);
+  db.prepare("UPDATE users SET firm_id = ?, head = 1, title = 'Team Head' WHERE id = ?").run(fid, req.user.id);
+  startTrial(req.user.id); // keeps a trial they already have; starts one if they never had it
+  try { seedSampleMatter(fid, getUser(req.user.id)); } catch (err) { console.error('sample matter:', err.message); }
+  res.json({ user: meUser(getUser(req.user.id)) });
 });
 app.patch('/api/firm', auth, headOnly, (req, res) => {
   const name = String(req.body?.name || '').trim().slice(0, 80);
